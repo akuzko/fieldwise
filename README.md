@@ -185,7 +185,7 @@ Hook that subscribes to all form fields.
 
 **Returns:**
 
-- `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched, isDirty }`
+- `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched, isDirty, issues }` (see [Errors Inside Structured Values](#errors-inside-structured-values) for `issues`)
 - `emit: EmitFn` - Function to trigger events
 - `once: OneTimeFn` - Function to listen to events once
 - `submit: SubmitFn` - Wraps a submit handler with validation (see [`submit`](#submitonvalid-oninvalid))
@@ -323,6 +323,7 @@ The validation plugin:
 - Supports `z.coerce` for HTML input type coercion
 - Error format: `{ field: 'error message' }` as `Record<keyof T, string | null>`
 - Produces the schema **output** as `parsed` on success (see below)
+- Reports issues inside array and object field values as `fields.name.issues` (see [Errors Inside Structured Values](#errors-inside-structured-values))
 
 ### Validation Output
 
@@ -380,6 +381,71 @@ With several validators:
 - Validators that return plain errors (or `null`) don't affect `parsed`.
 - Output is ignored when any validator reports errors: `parsed` is then `undefined`.
 - Without any output-producing validator, `parsed` is the raw form values.
+
+### Errors Inside Structured Values
+
+A field can hold a structured value, such as a `string[]` edited by a list input or a `Record<string, string>` edited by a key/value input. A field gets one `error` string, so it can't say *which* entry is invalid. That detail is available in `fields.name.issues`: the validation issues inside the value, with paths relative to the field.
+
+```typescript
+const schema = z.object({
+  tags: z.array(z.string().min(1, 'Tag must not be empty')),
+  headers: z.record(z.string(), z.string().min(1, 'Value is required'))
+});
+
+// After validating { tags: ['a', 'b', ''], headers: { 'X-Token': '' } }:
+fields.tags.error;    // 'Tag must not be empty' (as before)
+fields.tags.issues;   // [{ path: [2], message: 'Tag must not be empty' }]
+fields.headers.issues; // [{ path: ['X-Token'], message: 'Value is required' }]
+```
+
+A list input can then highlight the offending entries:
+
+```tsx
+function TagsInput({ value, onChange, error, issues }: TagsInputProps) {
+  const errorAt = (index: number) =>
+    issues.find((issue) => issue.path[0] === index)?.message;
+
+  return (
+    <div>
+      {value.map((tag, index) => (
+        <input
+          key={index}
+          value={tag}
+          aria-invalid={!!errorAt(index)}
+          title={errorAt(index)}
+          onChange={(e) =>
+            onChange(value.map((t, i) => (i === index ? e.target.value : t)))
+          }
+        />
+      ))}
+      {error && <span className="error">{error}</span>}
+    </div>
+  );
+}
+
+<TagsInput {...i('tags')} issues={fields.tags.issues} />;
+```
+
+- `issues` only lists issues *inside* the value (non-empty paths). Errors on the field as a whole are in `error`, unchanged, and fields with flat values always have `issues: []`.
+- Issues are applied together with the errors, either by `submit` or by `emit('errors', errors)` with the object your `validated` handler received. If you emit a copy or your own errors object, fields get no issues.
+- Changing a field clears its `issues`, as it does its `error`. `reset` clears them too.
+
+Custom validators report nested issues with `withIssues(errors, issues)`. A field's issues apply only if that field also has an error:
+
+```typescript
+import { withIssues } from 'fieldwise';
+
+form.registerValidator((values) => {
+  const index = values.tags.findIndex((tag) => tag.length > 20);
+  if (index < 0) return null;
+  return withIssues(
+    { tags: 'Tags are limited to 20 characters' },
+    { tags: [{ path: [index], message: 'Too long' }] }
+  );
+});
+```
+
+Issues from several validators are concatenated in registration order.
 
 ### Custom Validation Plugin
 
@@ -720,7 +786,9 @@ const form = fieldwise({
 });
 ```
 
-**Roadmap:** Support for nested data structures is planned for a future release (likely 1.1 or 1.2). This will include:
+Fields can still *hold* structured values (arrays, records), and validation issues inside them are reported per entry. See [Errors Inside Structured Values](#errors-inside-structured-values).
+
+**Roadmap:** Support for nested data structures is planned for a future release. This will include:
 
 - Dot notation for nested field paths (`user.address.street`)
 - Type-safe nested field subscriptions
