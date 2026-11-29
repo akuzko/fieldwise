@@ -68,19 +68,13 @@ import Input from 'components/Input';
 // and `error`.
 
 function UserForm() {
-  const { emit, once, i, isValidating } = useUserForm();
+  const { i, submit, isValidating } = useUserForm();
 
-  const handleSubmit = (e) => {
-    e.preventDefault();
-
-    emit.later('validate'); // Defer validation to next event loop
-    once('validated', (values, errors) => {
-      if (errors) return emit('errors', errors); // Validation failed, assign input errors
-
-      // Submit the form
-      console.log('Submitting:', values);
-    });
-  };
+  // Validates the form, then calls back with the schema output on success.
+  // On failure, errors are assigned to the inputs instead.
+  const handleSubmit = submit((user) => {
+    console.log('Submitting:', user);
+  });
 
   return (
     <form onSubmit={handleSubmit}>
@@ -194,6 +188,7 @@ Hook that subscribes to all form fields.
 - `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched, isDirty }`
 - `emit: EmitFn` - Function to trigger events
 - `once: OneTimeFn` - Function to listen to events once
+- `submit: SubmitFn` - Wraps a submit handler with validation (see [`submit`](#submitonvalid-oninvalid))
 - `isTouched: boolean` - Whether any field has been modified. Stays `true` once set, until `reset`.
 - `isDirty: boolean` - Whether any field's value differs from the snapshot taken at creation or at the last `reset`. Changing a field and changing it back makes it clean again.
 - `isValidating: boolean` - Whether async validation is currently running
@@ -258,6 +253,33 @@ function ContactFields({ useSlice }: { useSlice: UseFieldwiseResult<ItemValues>[
 }
 ```
 
+### `submit(onValid, onInvalid?)`
+
+Returned by `useForm()`, `useSlice()` and `useFieldwise()`. Builds a submit handler that:
+
+1. calls `event.preventDefault()` when given an event,
+2. validates the form,
+3. on success, calls `onValid(parsed, values)`,
+4. on failure, emits `errors` (so inputs show them) and calls `onInvalid(errors, values)` if given.
+
+`parsed` is the validators' output: with `zod(schema)`, the schema **output** (coercions, defaults and transforms applied), typed as `z.output<typeof schema>`. Without an output-producing validator, `parsed` is the raw form values.
+
+```tsx
+const { submit } = useForm();
+
+<form onSubmit={submit((parsed, values) => save(parsed))}>…</form>;
+
+// With a failure callback:
+const handleSubmit = submit(
+  async (item) => {
+    await api.saveItem(item);
+  },
+  (errors) => toast.error(`${Object.keys(errors).length} fields need attention`)
+);
+```
+
+The handler returns a promise that resolves after the callback finishes (and rejects if the callback throws), which is handy in tests: `await handleSubmit()`.
+
 ### Events
 
 Available events:
@@ -267,7 +289,7 @@ Available events:
 - `touch` - Mark field as touched: `emit('touch', key)`
 - `touchMany` - Mark multiple fields as touched: `emit('touchMany', [key1, key2])`
 - `validate` - Validation requested: `emit('validate')`
-- `validated` - Validation completed: `once('validated', (values, errors) => {})`
+- `validated` - Validation completed: `once('validated', (values, errors, parsed) => {})`. `parsed` is the validators' output when `errors` is `null` (see [Validation Output](#validation-output)), and `undefined` otherwise.
 - `reset` - Form reset: `emit('reset', snapshot?)`. Replaces all values, clears errors and touched state, and makes `snapshot` (or the initial values, when omitted) the new baseline for `isDirty`.
 
 ## Validation
@@ -300,6 +322,64 @@ The validation plugin:
 - Returns errors as strings (can be integrated with i18n libraries if needed)
 - Supports `z.coerce` for HTML input type coercion
 - Error format: `{ field: 'error message' }` as `Record<keyof T, string | null>`
+- Produces the schema **output** as `parsed` on success (see below)
+
+### Validation Output
+
+Form values are what inputs hold (often strings); a schema can turn them into something else with `z.coerce`, `.default()`, `.trim()`, `.transform()` or `.pipe()`. The `zod` plugin checks form values against the schema's **input** type and hands the schema's **output** to `submit` callbacks and `validated` handlers:
+
+```typescript
+const itemSchema = z.object({
+  name: z.string().trim().min(1),
+  price: z.coerce.number().positive(), // <input type="number"> holds a string
+  tags: z.string().transform((value) => value.split(',')),
+  notes: z.string().optional().default('')
+});
+
+const { useForm } = fieldwise({ name: '', price: '', tags: '' })
+  .use(zod(itemSchema))
+  .hooks();
+
+function ItemForm() {
+  const { submit } = useForm();
+
+  const handleSubmit = submit((item) => {
+    // item: z.output<typeof itemSchema>
+    // { name: 'Lamp', price: 19.5, tags: ['home', 'light'], notes: '' }
+    api.createItem(item);
+  });
+  // ...
+}
+```
+
+The same value is the third argument of `validated`:
+
+```typescript
+once('validated', (values, errors, parsed) => {
+  if (!errors) save(parsed!); // parsed is typed `Output | undefined`
+});
+```
+
+> With Zod 3, `z.coerce.number()` declares its input as `number`, so a form value typed `string` doesn't match it. Zod 4 declares coerced input as `unknown`, which accepts any form value.
+
+Custom validators contribute output by wrapping their result with `withOutput(errors, output)`:
+
+```typescript
+import { withOutput } from 'fieldwise';
+
+const normalize = (form) => {
+  form.registerValidator((values) =>
+    withOutput(null, { ...values, email: values.email.toLowerCase() })
+  );
+};
+```
+
+With several validators:
+
+- `parsed` comes from the **last registered** validator that provides output, regardless of whether validators are sync or async or the order they finish in.
+- Validators that return plain errors (or `null`) don't affect `parsed`.
+- Output is ignored when any validator reports errors: `parsed` is then `undefined`.
+- Without any output-producing validator, `parsed` is the raw form values.
 
 ### Custom Validation Plugin
 
@@ -390,22 +470,16 @@ function RegistrationForm() {
 
 ```tsx
 function EditItem({ item }: { item: Item }) {
-  const { fields, i, emit, once, isDirty } = useFieldwise(
+  const { fields, i, emit, submit, isDirty } = useFieldwise(
     () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
     [item.id]
   );
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    emit.later('validate');
-    once('validated', async (values, errors) => {
-      if (errors) return emit('errors', errors);
-
-      const saved = await api.updateItem(item.id, values);
-      // Make the saved values the new baseline, so isDirty is false again.
-      emit('reset', toFormValues(saved));
-    });
-  };
+  const handleSubmit = submit(async (parsed) => {
+    const saved = await api.updateItem(item.id, parsed);
+    // Make the saved values the new baseline, so isDirty is false again.
+    emit('reset', toFormValues(saved));
+  });
 
   return (
     <form onSubmit={handleSubmit}>

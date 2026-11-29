@@ -20,7 +20,7 @@ export type EventHandler<TArgs extends unknown[] = []> = (
 export type EventUnsubscribeFn = () => void;
 export type Values = Record<string, unknown>;
 export type Errors<T extends Values> = Partial<Record<keyof T, string>>;
-export type EventMap<T extends Values> = {
+export type EventMap<T extends Values, O = T> = {
   change: [key: keyof T, value: T[keyof T]];
   changeMany: [payload: Partial<T>];
   touch: [key: keyof T];
@@ -28,13 +28,20 @@ export type EventMap<T extends Values> = {
   reset: [snapshot?: T];
   errors: [errors: Errors<T>];
   validate: [];
-  validated: [values: T, errors: Errors<T> | null];
+  /**
+   * `parsed` is set when validation passes (`errors` is `null`): the
+   * validators' output (see `withOutput`), or the raw values when no
+   * validator provides one. It is `undefined` when there are errors.
+   */
+  validated: [values: T, errors: Errors<T> | null, parsed?: O];
   validationStart: [];
 };
 
-export type EmitFn<T extends Values> = <K extends keyof EventMap<T>>(
+export type EmitFn<T extends Values, O = T> = <
+  K extends keyof EventMap<T, O>
+>(
   event: K,
-  ...args: EventMap<T>[K]
+  ...args: EventMap<T, O>[K]
 ) => void;
 
 export type DebugMode = boolean | DebugModeConfig;
@@ -52,12 +59,50 @@ export type FormOptions = {
   isEqual?: IsEqualFn;
 };
 
-type Validator<T extends Values> = (
+const OUTPUT = Symbol('fieldwise.validatorOutput');
+const NO_OUTPUT = Symbol('fieldwise.noOutput');
+
+/** A validator result that carries output along with errors. See `withOutput`. */
+export type ValidatorOutput<T extends Values> = {
+  readonly errors: Errors<T> | null;
+  readonly [OUTPUT]: unknown;
+};
+
+export type ValidatorResult<T extends Values> =
+  | Errors<T>
+  | null
+  | ValidatorOutput<T>;
+
+export type Validator<T extends Values> = (
   values: T,
   syncErrors?: Errors<T>
-) => Errors<T> | null | Promise<Errors<T> | null>;
+) => ValidatorResult<T> | Promise<ValidatorResult<T>>;
 
-export class Form<T extends Values> {
+/**
+ * Wraps a validator's result so it also contributes `output`: the value passed
+ * as `parsed` to `validated` handlers and to `submit` callbacks when the form
+ * is valid. If several validators provide output, the last registered one
+ * wins. Output is ignored when the form has errors.
+ *
+ * ```ts
+ * form.registerValidator((values) =>
+ *   withOutput(null, { ...values, name: values.name.trim() })
+ * );
+ * ```
+ */
+export function withOutput<T extends Values>(
+  errors: Errors<T> | null,
+  output: unknown
+): ValidatorOutput<T> {
+  return { errors, [OUTPUT]: output };
+}
+
+const isValidatorOutput = <T extends Values>(
+  result: ValidatorResult<T>
+): result is ValidatorOutput<T> =>
+  typeof result === 'object' && result !== null && OUTPUT in result;
+
+export class Form<T extends Values, O = T> {
   public static debugMode: DebugMode = false;
   public initialValues: T;
   public isValidating: boolean = false;
@@ -69,13 +114,13 @@ export class Form<T extends Values> {
   private validators: Validator<T>[] = [];
 
   private eventHandlers: Map<
-    keyof EventMap<T>,
-    Set<(...args: EventMap<T>[keyof EventMap<T>]) => void>
+    keyof EventMap<T, O>,
+    Set<(...args: EventMap<T, O>[keyof EventMap<T, O>]) => void>
   > = new Map();
 
   private eventQueue: Map<
-    keyof EventMap<T>,
-    Array<EventMap<T>[keyof EventMap<T>]>
+    keyof EventMap<T, O>,
+    Array<EventMap<T, O>[keyof EventMap<T, O>]>
   > = new Map();
 
   constructor(initialValues: T, options: FormOptions = {}) {
@@ -90,12 +135,7 @@ export class Form<T extends Values> {
     });
   }
 
-  registerValidator(
-    validator: (
-      values: T,
-      syncErrors?: Errors<T>
-    ) => Errors<T> | null | Promise<Errors<T> | null>
-  ): void {
+  registerValidator(validator: Validator<T>): void {
     this.validators.push(validator);
   }
 
@@ -186,36 +226,36 @@ export class Form<T extends Values> {
     };
   }
 
-  on<E extends keyof EventMap<T>>(
+  on<E extends keyof EventMap<T, O>>(
     event: E,
-    handler: EventHandler<EventMap<T>[E]>
+    handler: EventHandler<EventMap<T, O>[E]>
   ): EventUnsubscribeFn {
     if (!this.eventHandlers.has(event)) {
       this.eventHandlers.set(event, new Set());
     }
 
     const handlers = this.eventHandlers.get(event)!;
-    handlers.add(handler as (...args: EventMap<T>[keyof EventMap<T>]) => void);
+    handlers.add(handler as (...args: EventMap<T, O>[keyof EventMap<T, O>]) => void);
 
     // Process queued events when first handler is added
     this.processQueuedEvents(event);
 
     return () => {
       handlers.delete(
-        handler as (...args: EventMap<T>[keyof EventMap<T>]) => void
+        handler as (...args: EventMap<T, O>[keyof EventMap<T, O>]) => void
       );
     };
   }
 
-  once<E extends keyof EventMap<T>>(
+  once<E extends keyof EventMap<T, O>>(
     event: E,
-    handler: EventHandler<EventMap<T>[E]>
+    handler: EventHandler<EventMap<T, O>[E]>
   ): void {
-    const wrapper = (...args: EventMap<T>[E]) => {
+    const wrapper = (...args: EventMap<T, O>[E]) => {
       handler(...args);
       this.eventHandlers
         .get(event)
-        ?.delete(wrapper as (...args: EventMap<T>[keyof EventMap<T>]) => void);
+        ?.delete(wrapper as (...args: EventMap<T, O>[keyof EventMap<T, O>]) => void);
     };
 
     if (!this.eventHandlers.has(event)) {
@@ -224,25 +264,25 @@ export class Form<T extends Values> {
 
     this.eventHandlers
       .get(event)!
-      .add(wrapper as (...args: EventMap<T>[keyof EventMap<T>]) => void);
+      .add(wrapper as (...args: EventMap<T, O>[keyof EventMap<T, O>]) => void);
 
     // Process queued events when first handler is added
     this.processQueuedEvents(event);
   }
 
-  emit: EmitFn<T> = (event, ...args) => {
+  emit: EmitFn<T, O> = (event, ...args) => {
     this.doEmit(event, ...args);
   };
 
-  emitLater: EmitFn<T> = (event, ...args) => {
+  emitLater: EmitFn<T, O> = (event, ...args) => {
     setTimeout(() => {
       this.doEmit(event, ...args);
     }, 0);
   };
 
-  private doEmit<E extends keyof EventMap<T>>(
+  private doEmit<E extends keyof EventMap<T, O>>(
     event: E,
-    ...args: EventMap<T>[E]
+    ...args: EventMap<T, O>[E]
   ): void {
     const handlers = this.eventHandlers.get(event);
 
@@ -260,7 +300,7 @@ export class Form<T extends Values> {
     }
   }
 
-  private processQueuedEvents<E extends keyof EventMap<T>>(event: E): void {
+  private processQueuedEvents<E extends keyof EventMap<T, O>>(event: E): void {
     const queue = this.eventQueue.get(event);
     if (!queue || queue.length === 0) return;
 
@@ -306,56 +346,60 @@ export class Form<T extends Values> {
     this.emit('validationStart');
 
     const values = this.getValues();
-
-    // Partition validators by arity: pure validators vs error-dependent validators
-    const pureValidators = this.validators.filter((v) => v.length < 2);
-    const errorDependentValidators = this.validators.filter(
-      (v) => v.length >= 2
-    );
-
-    // Run pure validators first
-    const pureResults = pureValidators.map((validator) => validator(values));
     const errors: Errors<T> = {};
-    const purePromises: Array<Promise<Errors<T> | null>> = [];
+    // Output per validator, by registration index (`NO_OUTPUT` when none).
+    const outputs: unknown[] = this.validators.map(() => NO_OUTPUT);
 
-    for (const result of pureResults) {
-      if (result instanceof Promise) {
-        purePromises.push(result);
+    const collect = (result: ValidatorResult<T>, index: number) => {
+      if (isValidatorOutput(result)) {
+        outputs[index] = result[OUTPUT];
+        if (result.errors) Object.assign(errors, result.errors);
       } else if (result) {
         Object.assign(errors, result);
       }
-    }
+    };
 
-    // Call error-dependent validators with current errors
-    const dependentResults = errorDependentValidators.map((validator) =>
-      validator(values, errors)
+    const indexed = this.validators.map((validator, index) => ({
+      validator,
+      index
+    }));
+    // Partition validators by arity: pure validators vs error-dependent validators
+    const pureValidators = indexed.filter(({ validator }) => validator.length < 2);
+    const errorDependentValidators = indexed.filter(
+      ({ validator }) => validator.length >= 2
     );
-    const dependentPromises: Array<Promise<Errors<T> | null>> = [];
+    const pending: Array<{ index: number; promise: Promise<ValidatorResult<T>> }> =
+      [];
 
-    for (const result of dependentResults) {
-      if (result instanceof Promise) {
-        dependentPromises.push(result);
-      } else if (result) {
-        Object.assign(errors, result);
-      }
+    // Run pure validators first, then call error-dependent validators with
+    // the errors collected so far
+    for (const { validator, index } of pureValidators) {
+      const result = validator(values);
+      if (result instanceof Promise) pending.push({ index, promise: result });
+      else collect(result, index);
+    }
+    for (const { validator, index } of errorDependentValidators) {
+      const result = validator(values, errors);
+      if (result instanceof Promise) pending.push({ index, promise: result });
+      else collect(result, index);
     }
 
     // Wait for all async validators (both pure and error-dependent)
-    const allPromises = [...purePromises, ...dependentPromises];
-    if (allPromises.length > 0) {
-      const asyncResults = await Promise.all(allPromises);
-      for (const result of asyncResults) {
-        if (result) {
-          Object.assign(errors, result);
-        }
-      }
+    if (pending.length > 0) {
+      const asyncResults = await Promise.all(pending.map((p) => p.promise));
+      asyncResults.forEach((result, i) => collect(result, pending[i].index));
     }
 
     this.isValidating = false;
-    this.emit(
-      'validated',
-      values,
-      Object.keys(errors).length > 0 ? errors : null
-    );
+
+    if (Object.keys(errors).length > 0) {
+      this.emit('validated', values, errors);
+    } else {
+      // The last registered validator that provided output wins; without
+      // any, `parsed` falls back to the raw values.
+      const provided = outputs.filter((output) => output !== NO_OUTPUT);
+      const parsed = provided.length > 0 ? provided[provided.length - 1] : values;
+      this.emit('validated', values, null, parsed as O);
+    }
   }
 }

@@ -1,6 +1,6 @@
 import type { Values, Form } from './Form';
 
-export default function errorHandlers<T extends Values>(form: Form<T>) {
+export default function errorHandlers<T extends Values, O>(form: Form<T, O>) {
   form.on('errors', (newErrors) => {
     form.setErrors(newErrors);
   });

@@ -12,10 +12,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`useFieldwise(factory, deps?)` hook** - Creates and owns a form instance per component, for one form definition used for many records (e.g. an "edit item" form whose initial values come from an API). The factory reuses the existing builder and plugins (`() => fieldwise(values).use(zod(schema))`), runs on mount and again when `deps` change, and the instance's subscriptions are released on unmount. Returns the same shape as `useForm()`, plus a `useSlice` hook bound to the instance for child components. Module-level `.hooks()` is unchanged ([#3](https://github.com/akuzko/fieldwise/issues/3)).
 - **`UseFieldwiseResult<T>` type** - The return type of `useFieldwise`.
 - **`isDirty`** - Whether current values differ from the snapshot taken at creation or at the last `reset`. Available form-wide on the result of `useForm()`, `useSlice(keys)` (subscribed keys only) and `useFieldwise()`, and per field as `fields.name.isDirty`. Unlike `isTouched`, it returns to `false` when a field is changed back. `emit('reset', values)` makes `values` the new snapshot, so calling it with the saved values after a save makes the form clean again ([#5](https://github.com/akuzko/fieldwise/issues/5)).
+- **Parsed validation output** - The `validated` event gets a third argument, `parsed`: the validators' output when validation passes. With `zod(schema)` it is the schema output (coercions, defaults and transforms applied), typed as `z.output<typeof schema>`; without an output-producing validator it is the raw values. Existing `(values, errors)` handlers are unaffected ([#4](https://github.com/akuzko/fieldwise/issues/4)).
+- **`submit(onValid, onInvalid?)`** - On `useForm()`, `useSlice()` and `useFieldwise()`. Wraps a submit handler: prevents the default event action, validates, then calls `onValid(parsed, values)`, or emits `errors` and calls `onInvalid(errors, values)`. Replaces the `emit.later('validate')` + `once('validated')` boilerplate.
+- **`withOutput(errors, output)`** - Lets custom validators contribute output. With several validators, the last registered one that provides output wins.
 - **`fieldwise(initialValues, options?)`** - New optional `options` argument with `isEqual`, a custom comparator for `isDirty`. The default compares arrays, plain objects and `Date`s structurally.
 
 ### Changed
 
+- **`zod(schema)` typing** - Form values are now checked against the schema's **input** type instead of its output type, so `z.coerce`, `.default()` and `.transform()` schemas work with the raw values inputs hold (e.g. a string for `z.coerce.number()` with Zod 4). `zod` is now generic over the schema (`zod<S extends z.ZodType>`) rather than the values type.
+- **Typed `once` / `emit` on hook results** - `once` was typed loosely (`Form<any>['once']`); it is now typed for the form's values, so handler parameters are inferred.
 - `useForm` / `useSlice` returned by `.hooks()` now have a stable identity per builder (`builder.hooks().useForm === builder.hooks().useForm`).
 
 ### Fixed
