@@ -32,7 +32,24 @@ export type EventHandler<TArgs extends unknown[] = []> = (
 ) => void;
 export type EventUnsubscribeFn = () => void;
 export type Values = Record<string, unknown>;
-export type Errors<T extends Values> = Partial<Record<keyof T, string>>;
+/**
+ * Key of the form-level error in an errors object: a message about the form
+ * as a whole rather than one field, such as a schema-level `.refine()`
+ * without a `path` or a failed save.
+ *
+ * ```ts
+ * emit('errors', { [FORM_ERROR]: 'Could not save, please try again' });
+ * ```
+ */
+export const FORM_ERROR: unique symbol = Symbol('fieldwise.formError');
+
+export type Errors<T extends Values> = Partial<Record<keyof T, string>> & {
+  [FORM_ERROR]?: string;
+};
+
+/** Whether an errors object holds any field-level or form-level error. */
+const hasErrors = <T extends Values>(errors: Errors<T>): boolean =>
+  Object.keys(errors).length > 0 || !!errors[FORM_ERROR];
 export type EventMap<T extends Values, O = T> = {
   change: [key: keyof T, value: T[keyof T]];
   changeMany: [payload: Partial<T>];
@@ -146,6 +163,9 @@ export class Form<T extends Values, O = T> {
   public static debugMode: DebugMode = false;
   public initialValues: T;
   public isValidating: boolean = false;
+  /** The form-level error, see `FORM_ERROR`. */
+  public formError: string | null = null;
+  private formErrorSubscribers = new Set<(error: string | null) => void>();
   private fields: FieldSet<T>;
   private snapshot: T;
   private isEqual: IsEqualFn;
@@ -205,6 +225,8 @@ export class Form<T extends Values, O = T> {
       this.fields[key].isTouched = true;
       this.fields[key].isDirty = !this.isEqual(value, this.snapshot[key]);
       this.notify(key, this.fields[key]);
+      // Like field errors, the form-level error clears when the user edits.
+      this.setFormError(null);
     }
   }
 
@@ -241,11 +263,28 @@ export class Form<T extends Values, O = T> {
    * cleared). When `newErrors` is the object a `validated` handler received,
    * the validators' nested issues are applied too.
    */
-  setErrors(newErrors: Partial<Record<keyof T, string>>): void {
+  setErrors(newErrors: Errors<T>): void {
     const issues: Issues<T> = this.issuesByErrors.get(newErrors) ?? {};
     (Object.keys(this.fields) as (keyof T)[]).forEach((key) => {
       this.setError(key, newErrors[key] || null, issues[key] ?? []);
     });
+    this.setFormError(newErrors[FORM_ERROR] || null);
+  }
+
+  setFormError(error: string | null): void {
+    if (this.formError !== error) {
+      this.formError = error;
+      this.formErrorSubscribers.forEach((callback) => callback(error));
+    }
+  }
+
+  subscribeFormError(
+    callback: (error: string | null) => void
+  ): FieldUnsubscribeFn {
+    this.formErrorSubscribers.add(callback);
+    return () => {
+      this.formErrorSubscribers.delete(callback);
+    };
   }
 
   /**
@@ -258,6 +297,7 @@ export class Form<T extends Values, O = T> {
     Object.entries(this.fields).forEach(([name, field]) => {
       this.notify(name, field);
     });
+    this.setFormError(null);
   }
 
   getSlice<K extends keyof T>(keys: readonly K[]): Pick<FieldSet<T>, K> {
@@ -455,7 +495,7 @@ export class Form<T extends Values, O = T> {
 
     this.isValidating = false;
 
-    if (Object.keys(errors).length > 0) {
+    if (hasErrors(errors)) {
       // Concatenated in registration order, like `parsed` output.
       const issues: Issues<T> = {};
       issuesByValidator.forEach((validatorIssues) => {

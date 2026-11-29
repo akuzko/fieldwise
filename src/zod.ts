@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { withOutput, withIssues } from './Form';
+import { withOutput, withIssues, FORM_ERROR } from './Form';
 import type { Form, Values, Errors, Issues } from './Form';
 import type { OutputPlugin } from './fieldwise';
 
@@ -11,7 +11,9 @@ import type { OutputPlugin } from './fieldwise';
  *
  * Each field gets the message of its first issue as its error. Issues nested
  * inside a field's value (e.g. `['tags', 2]`) are also available as
- * `fields.tags.issues`, with paths relative to the field (`[2]`).
+ * `fields.tags.issues`, with paths relative to the field (`[2]`). Issues
+ * that aren't about a single field (such as a schema-level `.refine()`
+ * without a `path`) become the form-level error, `formError`.
  */
 export function zod<S extends z.ZodType>(
   schema: S
@@ -30,7 +32,12 @@ export function zod<S extends z.ZodType>(
 
       result.error.issues.forEach((issue) => {
         const [field, ...rest] = issue.path;
-        if (!field || typeof field !== 'string') return;
+        if (!field || typeof field !== 'string') {
+          // Not about a single field, e.g. a schema-level `.refine()` without
+          // a `path`: report it as the form-level error.
+          if (!errors[FORM_ERROR]) errors[FORM_ERROR] = issue.message;
+          return;
+        }
 
         if (!errors[field]) {
           errors[field] = issue.message;
