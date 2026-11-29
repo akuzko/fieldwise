@@ -192,6 +192,7 @@ Hook that subscribes to all form fields.
 - `isTouched: boolean` - Whether any field has been modified. Stays `true` once set, until `reset`.
 - `isDirty: boolean` - Whether any field's value differs from the snapshot taken at creation or at the last `reset`. Changing a field and changing it back makes it clean again.
 - `isValidating: boolean` - Whether async validation is currently running
+- `formError: string | null` - The form-level error: a message about the form as a whole rather than one field (see [Form-Level Errors](#form-level-errors))
 - `i: InputHelper` - Function to generate input props
 
 ### `useSlice(keys)`
@@ -319,6 +320,7 @@ const { useForm } = fieldwise(emptyUser).use(zod(schema)).hooks();
 The validation plugin:
 
 - Handles schema refinements with custom paths
+- Reports refinements without a `path` (and other issues not about a single field) as the form-level error, `formError`
 - Returns errors as strings (can be integrated with i18n libraries if needed)
 - Supports `z.coerce` for HTML input type coercion
 - Error format: `{ field: 'error message' }` as `Record<keyof T, string | null>`
@@ -381,6 +383,44 @@ With several validators:
 - Validators that return plain errors (or `null`) don't affect `parsed`.
 - Output is ignored when any validator reports errors: `parsed` is then `undefined`.
 - Without any output-producing validator, `parsed` is the raw form values.
+
+### Form-Level Errors
+
+Some errors are about the form as a whole rather than one field: a schema-level `.refine()` without a `path`, or a failed save. They are stored under the `FORM_ERROR` key of an errors object and exposed as `formError` on the hook result:
+
+```tsx
+import { FORM_ERROR } from 'fieldwise';
+
+const schema = z
+  .object({ password: z.string(), confirmPassword: z.string() })
+  .refine((data) => data.password === data.confirmPassword, {
+    message: 'Passwords must match' // no `path`: a form-level error
+  });
+
+function SignUp() {
+  const { i, submit, emit, formError } = useForm();
+
+  const handleSubmit = submit(async (user) => {
+    try {
+      await api.signUp(user);
+    } catch {
+      emit('errors', { [FORM_ERROR]: 'Could not sign up, please try again' });
+    }
+  });
+
+  return (
+    <form onSubmit={handleSubmit}>
+      {formError && <p role="alert">{formError}</p>}
+      <Input {...i('password')} type="password" />
+      <Input {...i('confirmPassword')} type="password" />
+    </form>
+  );
+}
+```
+
+- A form-level error makes validation fail, like a field error. `validated` receives a non-null errors object even if no field has an error, so check `if (errors)` rather than `Object.keys(errors).length`.
+- `formError` clears when any field changes and on `reset`. Applying errors without `FORM_ERROR` clears it too.
+- To show a refinement's message on a field instead, give it a `path` (e.g. `path: ['confirmPassword']`).
 
 ### Errors Inside Structured Values
 

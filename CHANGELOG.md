@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`withOutput(errors, output)`** - Lets custom validators contribute output. With several validators, the last registered one that provides output wins.
 - **Nested validation issues** - `fields.name.issues` lists validation issues inside a field's structured value as `{ path, message }`, with paths relative to the field (e.g. `[{ path: [2], message: '...' }]` for an issue at `['tags', 2]`). The `zod` plugin reports them for array, record and object values; the field-level `error` is unchanged and flat fields always have `issues: []`. Issues are applied together with the errors by `submit` or `emit('errors', errors)` ([#7](https://github.com/akuzko/fieldwise/issues/7)).
 - **`withIssues(errors, issues)`** - Lets custom validators report nested issues.
+- **Form-level errors** - Errors objects can hold a form-level error under the exported `FORM_ERROR` symbol key, exposed as `formError` on the result of `useForm()`, `useSlice()` and `useFieldwise()`. It makes validation fail like a field error, clears on any change and on reset, and can be set directly, e.g. `emit('errors', { [FORM_ERROR]: 'Could not save' })`.
 - **`fieldwise(initialValues, options?)`** - New optional `options` argument with `isEqual`, a custom comparator for `isDirty`. The default compares arrays, plain objects and `Date`s structurally.
 
 ### Changed
@@ -26,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `useForm` / `useSlice` returned by `.hooks()` now have a stable identity per builder (`builder.hooks().useForm === builder.hooks().useForm`).
 
 ### Fixed
+
+- **Zod issues without a field path were dropped** - A schema-level `.refine()` or `superRefine` issue without a `path` was ignored, so a form failing only that check counted as **valid** and was submitted. Such issues are now reported as the form-level error (`formError`), and validation fails.
 
 - **Stable subscriptions in `useForm` / `useSlice`** - The hooks no longer unsubscribe and resubscribe every field (and the `validationStart` / `validated` listeners) on every render. Subscriptions are now keyed on the contents of the `keys` array rather than its identity, so inline literals like `useSlice(['a', 'b'])` and `useForm()` subscribe once per mount ([#6](https://github.com/akuzko/fieldwise/issues/6)).
 - **`useSlice` with a changed set of keys** - When the keys passed to `useSlice` change, `fields` is refreshed immediately instead of keeping the previous slice until the next field change.

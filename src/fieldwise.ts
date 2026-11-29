@@ -37,6 +37,11 @@ type FormCommons<T extends Values, O = T> = {
   /** Whether any subscribed field differs from the snapshot taken at creation or last reset. */
   isDirty: boolean;
   isValidating: boolean;
+  /**
+   * The form-level error (see `FORM_ERROR`), e.g. from a schema-level
+   * `.refine()` without a `path`. Cleared on any change and on reset.
+   */
+  formError: string | null;
   i: <K extends keyof T>(key: K) => InputProps<K, T[K]>;
 };
 
@@ -58,6 +63,7 @@ type SliceState<T extends Values, O, K extends keyof T> = {
   keysId: string;
   fields: Pick<FieldSet<T>, K>;
   isValidating: boolean;
+  formError: string | null;
 };
 
 /**
@@ -78,7 +84,8 @@ function useFormSlice<T extends Values, O, K extends keyof T>(
     form,
     keysId,
     fields: form.getSlice(keys),
-    isValidating: form.isValidating
+    isValidating: form.isValidating,
+    formError: form.formError
   }));
 
   // The form instance (e.g. re-created by `useFieldwise`) or the set of keys
@@ -90,11 +97,12 @@ function useFormSlice<T extends Values, O, K extends keyof T>(
       form,
       keysId,
       fields: form.getSlice(keys),
-      isValidating: form.isValidating
+      isValidating: form.isValidating,
+      formError: form.formError
     };
     setState(current);
   }
-  const { fields, isValidating } = current;
+  const { fields, isValidating, formError } = current;
 
   useEffect(() => {
     const unsubscribers: FieldUnsubscribeFn[] = [];
@@ -118,6 +126,11 @@ function useFormSlice<T extends Values, O, K extends keyof T>(
     });
     unsubscribers.push(form.on('validationStart', () => setIsValidating(true)));
     unsubscribers.push(form.on('validated', () => setIsValidating(false)));
+    unsubscribers.push(
+      form.subscribeFormError((formError) =>
+        setState((prev) => (isCurrent(prev) ? { ...prev, formError } : prev))
+      )
+    );
 
     return () => {
       unsubscribers.forEach((unsubscribe) => unsubscribe());
@@ -187,6 +200,7 @@ function useFormSlice<T extends Values, O, K extends keyof T>(
     isTouched,
     isDirty,
     isValidating,
+    formError,
     emit,
     once,
     submit,
