@@ -1,8 +1,9 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { fieldwise } from '../fieldwise';
 import { z } from 'zod';
 import { zod } from '../zod';
+import { Form } from '../Form';
 
 describe('fieldwise', () => {
   describe('useForm hook', () => {
@@ -222,6 +223,100 @@ describe('fieldwise', () => {
       });
 
       expect(validationRan).toBe(true);
+    });
+  });
+
+  describe('subscription stability', () => {
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it('useForm does not resubscribe on re-render', () => {
+      const subscribeSpy = vi.spyOn(Form.prototype, 'subscribeField');
+      const onSpy = vi.spyOn(Form.prototype, 'on');
+      const { useForm } = fieldwise({ name: '', email: '' }).hooks();
+      const { rerender } = renderHook(() => useForm());
+
+      const subscribeCalls = subscribeSpy.mock.calls.length;
+      const onCalls = onSpy.mock.calls.length;
+      expect(subscribeCalls).toBe(2);
+
+      rerender();
+      rerender();
+
+      expect(subscribeSpy).toHaveBeenCalledTimes(subscribeCalls);
+      expect(onSpy).toHaveBeenCalledTimes(onCalls);
+    });
+
+    it('useSlice with an inline array literal does not resubscribe on re-render', () => {
+      const subscribeSpy = vi.spyOn(Form.prototype, 'subscribeField');
+      const { useSlice } = fieldwise({ name: '', email: '', age: 0 }).hooks();
+      const { rerender } = renderHook(() => useSlice(['name', 'email']));
+
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+
+      rerender();
+      rerender();
+
+      expect(subscribeSpy).toHaveBeenCalledTimes(2);
+    });
+
+    it('useSlice resubscribes when the set of keys changes', async () => {
+      const subscribeSpy = vi.spyOn(Form.prototype, 'subscribeField');
+      const { useSlice } = fieldwise({ name: '', email: '', age: 0 }).hooks();
+      const { result, rerender } = renderHook(
+        ({ keys }: { keys: ('name' | 'email' | 'age')[] }) => useSlice(keys),
+        { initialProps: { keys: ['name'] } }
+      );
+
+      expect(subscribeSpy.mock.calls.map(([key]) => key)).toEqual(['name']);
+
+      rerender({ keys: ['name', 'email'] });
+
+      expect(subscribeSpy.mock.calls.map(([key]) => key)).toEqual([
+        'name',
+        'name',
+        'email'
+      ]);
+      expect(Object.keys(result.current.fields)).toEqual(['name', 'email']);
+
+      await act(async () => {
+        result.current.emit('change', 'email', 'john@example.com');
+      });
+
+      expect(
+        (result.current.fields as Record<string, { value: unknown }>).email
+          .value
+      ).toBe('john@example.com');
+    });
+
+    it('isTouched updates after a change with stable keys', async () => {
+      const { useSlice } = fieldwise({ name: '', email: '' }).hooks();
+      const { result } = renderHook(() => useSlice(['name']));
+
+      expect(result.current.isTouched).toBe(false);
+
+      await act(async () => {
+        result.current.emit('change', 'name', 'John');
+      });
+
+      expect(result.current.isTouched).toBe(true);
+    });
+
+    it('leaves no field subscribers behind after re-renders and unmount', () => {
+      const builder = fieldwise({ name: '', email: '' });
+      const form = (builder as unknown as { form: Form<{ name: string; email: string }> }).form;
+      const subscriberCount = () =>
+        [...(form['fieldSubscribers'] as Map<unknown, Set<unknown>>).values()]
+          .reduce((sum, set) => sum + set.size, 0);
+      const { useForm } = builder.hooks();
+      const { rerender, unmount } = renderHook(() => useForm());
+
+      rerender();
+      expect(subscriberCount()).toBe(2);
+
+      unmount();
+      expect(subscriberCount()).toBe(0);
     });
   });
 });

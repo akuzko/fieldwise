@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useMemo } from 'react';
+import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { Form } from './Form';
 import logFormEvents from './logFormEvents';
 import changeHandlers from './changeHandlers';
@@ -38,9 +38,11 @@ type PluginFunction<T extends Values, TArgs extends unknown[] = []> = (
 
 export class FormBuilder<T extends Values> {
   private form: Form<T>;
+  private allKeys: (keyof T)[];
 
   constructor(initialValues: T) {
     this.form = new Form<T>(initialValues);
+    this.allKeys = Object.keys(initialValues) as (keyof T)[];
     if (Form.debugMode) {
       logFormEvents(this.form);
     }
@@ -49,9 +51,16 @@ export class FormBuilder<T extends Values> {
   }
 
   get useSlice(): FormHooks<T>['useSlice'] {
-    return (keys) => {
+    return (keysArg) => {
+      // Key the subscription on the contents of `keys`, not the array identity,
+      // so an inline literal like `useSlice(['a', 'b'])` doesn't resubscribe on
+      // every render.
+      const keysId = JSON.stringify(keysArg);
+      const keys = useMemo(() => keysArg, [keysId]);
+
       const [fields, setFields] = useState(() => this.form.getSlice(keys));
       const [isValidating, setIsValidating] = useState(this.form.isValidating);
+      const fieldsKeysId = useRef(keysId);
 
       useEffect(() => {
         const unsubscribers: FieldUnsubscribeFn[] = [];
@@ -59,6 +68,13 @@ export class FormBuilder<T extends Values> {
         const updateFields = () => {
           setFields(this.form.getSlice(keys));
         };
+
+        // The set of keys changed since `fields` was built: refresh it now
+        // instead of waiting for the next field notification.
+        if (fieldsKeysId.current !== keysId) {
+          fieldsKeysId.current = keysId;
+          updateFields();
+        }
 
         keys.forEach((key) => {
           const unsubscribe = this.form.subscribeField(key, updateFields);
@@ -77,7 +93,7 @@ export class FormBuilder<T extends Values> {
           unsubscribeValidationStart();
           unsubscribeValidated();
         };
-      }, [keys]);
+      }, [keys, keysId]);
 
       const emit: EmitFnEnhanced<T> = useMemo(() => {
         const emitFn = this.form.emit.bind(this.form);
@@ -87,9 +103,11 @@ export class FormBuilder<T extends Values> {
         });
       }, []);
       const once = useMemo(() => this.form.once.bind(this.form), []);
+      // Derived from `fields` (which changes on every field notification) so it
+      // stays current now that `keys` is stable across renders.
       const isTouched = useMemo(() => {
         return keys.some((key) => this.form.get(key).isTouched);
-      }, [keys]);
+      }, [keys, fields]);
 
       const inputProps = useCallback(
         <K extends keyof T>(name: K): InputProps<K, T[K]> => {
@@ -112,9 +130,7 @@ export class FormBuilder<T extends Values> {
 
   get useForm(): FormHooks<T>['useForm'] {
     return () => {
-      const allKeys = Object.keys(this.form['initialValues']) as (keyof T)[];
-
-      return this.useSlice(allKeys) as FormCommons<T> & { fields: FieldSet<T> };
+      return this.useSlice(this.allKeys) as FormCommons<T> & { fields: FieldSet<T> };
     };
   }
 
