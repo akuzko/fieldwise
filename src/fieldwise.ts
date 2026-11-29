@@ -5,7 +5,13 @@ import logFormEvents from './logFormEvents';
 import changeHandlers from './changeHandlers';
 import errorHandlers from './errorHandlers';
 
-import type { Values, FieldSet, EmitFn, FieldUnsubscribeFn } from './Form';
+import type {
+  Values,
+  FieldSet,
+  EmitFn,
+  FieldUnsubscribeFn,
+  FormOptions
+} from './Form';
 
 type EmitFnEnhanced<T extends Values> = EmitFn<T> & {
   later: EmitFn<T>;
@@ -15,6 +21,8 @@ type FormCommons<T extends Values> = {
   emit: EmitFnEnhanced<T>;
   once: typeof Form.prototype.once;
   isTouched: boolean;
+  /** Whether any subscribed field differs from the snapshot taken at creation or last reset. */
+  isDirty: boolean;
   isValidating: boolean;
   i: <K extends keyof T>(key: K) => InputProps<K, T[K]>;
 };
@@ -116,6 +124,9 @@ function useFormSlice<T extends Values, K extends keyof T>(
   const isTouched = useMemo(() => {
     return keys.some((key) => form.get(key).isTouched);
   }, [form, keys, fields]);
+  const isDirty = useMemo(() => {
+    return keys.some((key) => form.get(key).isDirty);
+  }, [form, keys, fields]);
 
   const inputProps = useCallback(
     <N extends keyof T>(name: N): InputProps<N, T[N]> => {
@@ -135,6 +146,7 @@ function useFormSlice<T extends Values, K extends keyof T>(
   return {
     fields: fields as unknown as FieldSet<Pick<T, K>>,
     isTouched,
+    isDirty,
     isValidating,
     emit,
     once,
@@ -151,8 +163,8 @@ export class FormBuilder<T extends Values> {
   private form: Form<T>;
   private allKeys: (keyof T)[];
 
-  constructor(initialValues: T) {
-    this.form = new Form<T>(initialValues);
+  constructor(initialValues: T, options?: FormOptions) {
+    this.form = new Form<T>(initialValues, options);
     this.allKeys = Object.keys(initialValues) as (keyof T)[];
     if (Form.debugMode) {
       logFormEvents(this.form);
@@ -235,9 +247,10 @@ export function useFieldwise<T extends Values>(
 }
 
 export const fieldwise = <T extends Values>(
-  initialValues: T
+  initialValues: T,
+  options?: FormOptions
 ): FormBuilder<T> => {
-  return new FormBuilder<T>(initialValues);
+  return new FormBuilder<T>(initialValues, options);
 };
 
 export const getValues = <T extends Values>(fields: Form<T>['fields']): T => {

@@ -1,7 +1,11 @@
+import { isEqual } from './isEqual';
+
 export type Field<T> = {
   value: T;
   error: string | null;
   isTouched: boolean;
+  /** Whether `value` differs from the snapshot taken at creation or last reset. */
+  isDirty: boolean;
 };
 export type FieldSet<T extends Values> = {
   [K in keyof T]: Field<T[K]>;
@@ -38,6 +42,16 @@ export type DebugModeConfig = {
   only: (keyof EventMap<Values>)[];
 };
 
+export type IsEqualFn = (a: unknown, b: unknown) => boolean;
+
+export type FormOptions = {
+  /**
+   * Compares a field's value with its snapshot value to compute `isDirty`.
+   * Defaults to a structural comparison of JSON-like values.
+   */
+  isEqual?: IsEqualFn;
+};
+
 type Validator<T extends Values> = (
   values: T,
   syncErrors?: Errors<T>
@@ -48,6 +62,8 @@ export class Form<T extends Values> {
   public initialValues: T;
   public isValidating: boolean = false;
   private fields: FieldSet<T>;
+  private snapshot: T;
+  private isEqual: IsEqualFn;
   private fieldSubscribers: Map<keyof T, Set<FieldSubscriber<T[keyof T]>>> =
     new Map();
   private validators: Validator<T>[] = [];
@@ -62,8 +78,10 @@ export class Form<T extends Values> {
     Array<EventMap<T>[keyof EventMap<T>]>
   > = new Map();
 
-  constructor(initialValues: T) {
+  constructor(initialValues: T, options: FormOptions = {}) {
     this.initialValues = initialValues;
+    this.isEqual = options.isEqual ?? isEqual;
+    this.snapshot = initialValues;
     this.fields = this.valuesToFields(initialValues);
 
     // Set up validation handler
@@ -101,6 +119,7 @@ export class Form<T extends Values> {
       this.fields[key].value = value;
       this.fields[key].error = null;
       this.fields[key].isTouched = true;
+      this.fields[key].isDirty = !this.isEqual(value, this.snapshot[key]);
       this.notify(key, this.fields[key]);
     }
   }
@@ -132,7 +151,12 @@ export class Form<T extends Values> {
     });
   }
 
+  /**
+   * Replaces all values with `snapshot`, clears errors and touched state, and
+   * makes `snapshot` the new baseline for `isDirty`.
+   */
   reset(snapshot: T): void {
+    this.snapshot = snapshot;
     this.fields = this.valuesToFields(snapshot);
     Object.entries(this.fields).forEach(([name, field]) => {
       this.notify(name, field);
@@ -270,7 +294,8 @@ export class Form<T extends Values> {
       acc[key as keyof T] = {
         value: values[key as keyof T],
         error: null,
-        isTouched: false
+        isTouched: false,
+        isDirty: false
       };
       return acc;
     }, {} as FieldSet<T>);
