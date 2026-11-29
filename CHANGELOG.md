@@ -5,7 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.1.0] - 2026-11-29
+
+This release focuses on edit forms for many records: one form definition used for many items, each loaded from an API, validated with a Zod schema that transforms values, and saved only when changed. All additions are backwards compatible at runtime; see "Changed" for stricter or adjusted types.
 
 ### Added
 
@@ -24,12 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **`zod(schema)` typing** - Form values are now checked against the schema's **input** type instead of its output type, so `z.coerce`, `.default()` and `.transform()` schemas work with the raw values inputs hold (e.g. a string for `z.coerce.number()` with Zod 4). `zod` is now generic over the schema (`zod<S extends z.ZodType>`) rather than the values type.
 - **Typed `once` / `emit` on hook results** - `once` was typed loosely (`Form<any>['once']`); it is now typed for the form's values, so handler parameters are inferred.
+- **`Field<T>` type** - Gains the required properties `isDirty: boolean` and `issues: FieldIssue[]`. Code that only reads fields is unaffected; code that builds `Field` objects by hand needs to add them.
+- **`Errors<T>` type** - Gains an optional form-level entry, `[FORM_ERROR]?: string`. An errors object can therefore be non-null while `Object.keys(errors)` is empty; check `if (errors)` to detect failed validation.
+- **`Form#setError(key, error, issues?)`** - Takes optional nested issues; calling it without them clears the field's issues.
 - `useForm` / `useSlice` returned by `.hooks()` now have a stable identity per builder (`builder.hooks().useForm === builder.hooks().useForm`).
 
 ### Fixed
 
 - **Zod issues without a field path were dropped** - A schema-level `.refine()` or `superRefine` issue without a `path` was ignored, so a form failing only that check counted as **valid** and was submitted. Such issues are now reported as the form-level error (`formError`), and validation fails.
-
 - **Stable subscriptions in `useForm` / `useSlice`** - The hooks no longer unsubscribe and resubscribe every field (and the `validationStart` / `validated` listeners) on every render. Subscriptions are now keyed on the contents of the `keys` array rather than its identity, so inline literals like `useSlice(['a', 'b'])` and `useForm()` subscribe once per mount ([#6](https://github.com/akuzko/fieldwise/issues/6)).
 - **`useSlice` with a changed set of keys** - When the keys passed to `useSlice` change, `fields` is refreshed immediately instead of keeping the previous slice until the next field change.
 
@@ -115,5 +119,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Field arrays not yet supported (planned for future release)
 - Workarounds available and documented for common nested use cases
 
+[1.1.0]: https://github.com/akuzko/fieldwise/releases/tag/v1.1.0
 [1.0.1]: https://github.com/akuzko/fieldwise/releases/tag/v1.0.1
 [1.0.0]: https://github.com/akuzko/fieldwise/releases/tag/v1.0.0
