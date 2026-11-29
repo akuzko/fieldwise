@@ -76,11 +76,15 @@ describe('fieldwise - Advanced Features', () => {
         name: ''
       });
 
-      // Register async validator at builder level
-      builder.form.registerValidator(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
-        return null;
-      });
+      // Register async validator at builder level. It resolves only when the
+      // test says so, so the assertions don't depend on timer scheduling.
+      let finishValidation!: () => void;
+      builder.form.registerValidator(
+        () =>
+          new Promise<null>((resolve) => {
+            finishValidation = () => resolve(null);
+          })
+      );
 
       const { useForm } = builder.hooks();
       const { result } = renderHook(() => useForm());
@@ -89,14 +93,13 @@ describe('fieldwise - Advanced Features', () => {
 
       await act(async () => {
         result.current.emit('validate');
-        await new Promise((resolve) => setTimeout(resolve, 5));
       });
 
       // During validation
       expect(result.current.isValidating).toBe(true);
 
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        finishValidation();
       });
 
       // After validation completes
@@ -199,11 +202,15 @@ describe('fieldwise - Advanced Features', () => {
         name: ''
       });
 
-      // Register validator before creating hooks
-      builder.form.registerValidator(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 5));
-        return null;
-      });
+      // Register validator before creating hooks. It resolves only when the
+      // test says so, so the assertions don't depend on timer scheduling.
+      let finishValidation!: () => void;
+      builder.form.registerValidator(
+        () =>
+          new Promise<null>((resolve) => {
+            finishValidation = () => resolve(null);
+          })
+      );
 
       const { useSlice } = builder.hooks();
       const { result } = renderHook(() => useSlice(['name']));
@@ -212,13 +219,12 @@ describe('fieldwise - Advanced Features', () => {
 
       await act(async () => {
         result.current.emit('validate');
-        await new Promise((resolve) => setTimeout(resolve, 2));
       });
 
       expect(result.current.isValidating).toBe(true);
 
       await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 10));
+        finishValidation();
       });
 
       expect(result.current.isValidating).toBe(false);
