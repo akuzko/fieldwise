@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { withOutput } from './Form';
-import type { Form, Values, Errors } from './Form';
+import { withOutput, withIssues } from './Form';
+import type { Form, Values, Errors, Issues } from './Form';
 import type { OutputPlugin } from './fieldwise';
 
 /**
@@ -8,6 +8,10 @@ import type { OutputPlugin } from './fieldwise';
  * the schema's input type; on success, `parsed` (in `validated` handlers and
  * `submit` callbacks) is the schema's output, so coercions, defaults and
  * transforms are applied.
+ *
+ * Each field gets the message of its first issue as its error. Issues nested
+ * inside a field's value (e.g. `['tags', 2]`) are also available as
+ * `fields.tags.issues`, with paths relative to the field (`[2]`).
  */
 export function zod<S extends z.ZodType>(
   schema: S
@@ -22,15 +26,26 @@ export function zod<S extends z.ZodType>(
 
       // Validation failed - convert Zod errors to Form format
       const errors: Errors<Values> = {};
+      const issues: Issues<Values> = {};
 
       result.error.issues.forEach((issue) => {
-        const path = issue.path[0];
-        if (path && typeof path === 'string' && !errors[path]) {
-          errors[path] = issue.message;
+        const [field, ...rest] = issue.path;
+        if (!field || typeof field !== 'string') return;
+
+        if (!errors[field]) {
+          errors[field] = issue.message;
+        }
+        if (rest.length > 0) {
+          (issues[field] ??= []).push({
+            path: rest.map((segment) =>
+              typeof segment === 'symbol' ? String(segment) : segment
+            ),
+            message: issue.message
+          });
         }
       });
 
-      return errors;
+      return withIssues(errors, issues);
     });
   };
 

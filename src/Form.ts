@@ -6,7 +6,20 @@ export type Field<T> = {
   isTouched: boolean;
   /** Whether `value` differs from the snapshot taken at creation or last reset. */
   isDirty: boolean;
+  /**
+   * Validation issues nested inside the value (e.g. an entry of an array or a
+   * key of a record), with paths relative to the field. Empty when the field
+   * has no error or only a field-level one. See `withIssues`.
+   */
+  issues: FieldIssue[];
 };
+
+export type FieldIssue = {
+  /** Path inside the field's value, e.g. `[2]` or `['X-Token']`. */
+  path: (string | number)[];
+  message: string;
+};
+export type Issues<T extends Values> = Partial<Record<keyof T, FieldIssue[]>>;
 export type FieldSet<T extends Values> = {
   [K in keyof T]: Field<T[K]>;
 };
@@ -59,19 +72,22 @@ export type FormOptions = {
   isEqual?: IsEqualFn;
 };
 
-const OUTPUT = Symbol('fieldwise.validatorOutput');
+const DETAILS = Symbol('fieldwise.validatorDetails');
 const NO_OUTPUT = Symbol('fieldwise.noOutput');
 
-/** A validator result that carries output along with errors. See `withOutput`. */
-export type ValidatorOutput<T extends Values> = {
+/**
+ * A validator result that carries output or nested issues along with errors.
+ * Create one with `withOutput` or `withIssues`.
+ */
+export type DetailedResult<T extends Values> = {
   readonly errors: Errors<T> | null;
-  readonly [OUTPUT]: unknown;
+  readonly [DETAILS]: { output: unknown; issues: Issues<T> };
 };
 
 export type ValidatorResult<T extends Values> =
   | Errors<T>
   | null
-  | ValidatorOutput<T>;
+  | DetailedResult<T>;
 
 export type Validator<T extends Values> = (
   values: T,
@@ -93,14 +109,38 @@ export type Validator<T extends Values> = (
 export function withOutput<T extends Values>(
   errors: Errors<T> | null,
   output: unknown
-): ValidatorOutput<T> {
-  return { errors, [OUTPUT]: output };
+): DetailedResult<T> {
+  return { errors, [DETAILS]: { output, issues: {} } };
 }
 
-const isValidatorOutput = <T extends Values>(
+/**
+ * Wraps a validator's errors with issues nested inside field values, which
+ * become available as `fields.name.issues` once the errors are applied with
+ * `emit('errors', errors)` (or by `submit`). The field-level error stays as
+ * given in `errors`; issues for a field without an error are ignored.
+ *
+ * ```ts
+ * form.registerValidator((values) => {
+ *   const index = values.tags.findIndex((tag) => !tag);
+ *   if (index < 0) return null;
+ *   return withIssues(
+ *     { tags: 'Tags must not be empty' },
+ *     { tags: [{ path: [index], message: 'Must not be empty' }] }
+ *   );
+ * });
+ * ```
+ */
+export function withIssues<T extends Values>(
+  errors: Errors<T> | null,
+  issues: Issues<T>
+): DetailedResult<T> {
+  return { errors, [DETAILS]: { output: NO_OUTPUT, issues } };
+}
+
+const isDetailedResult = <T extends Values>(
   result: ValidatorResult<T>
-): result is ValidatorOutput<T> =>
-  typeof result === 'object' && result !== null && OUTPUT in result;
+): result is DetailedResult<T> =>
+  typeof result === 'object' && result !== null && DETAILS in result;
 
 export class Form<T extends Values, O = T> {
   public static debugMode: DebugMode = false;
@@ -109,6 +149,9 @@ export class Form<T extends Values, O = T> {
   private fields: FieldSet<T>;
   private snapshot: T;
   private isEqual: IsEqualFn;
+  // Nested issues of the errors objects handed out by `validated`, so that
+  // `emit('errors', errors)` with the same object applies them too.
+  private issuesByErrors = new WeakMap<Errors<T>, Issues<T>>();
   private fieldSubscribers: Map<keyof T, Set<FieldSubscriber<T[keyof T]>>> =
     new Map();
   private validators: Validator<T>[] = [];
@@ -158,6 +201,7 @@ export class Form<T extends Values, O = T> {
     if (key in this.fields && this.fields[key].value !== value) {
       this.fields[key].value = value;
       this.fields[key].error = null;
+      this.fields[key].issues = [];
       this.fields[key].isTouched = true;
       this.fields[key].isDirty = !this.isEqual(value, this.snapshot[key]);
       this.notify(key, this.fields[key]);
@@ -178,16 +222,29 @@ export class Form<T extends Values, O = T> {
     }
   }
 
-  setError<K extends keyof T>(key: K, error: string | null): void {
-    if (this.fields[key].error !== error) {
-      this.fields[key].error = error;
-      this.notify(key, this.fields[key]);
+  setError<K extends keyof T>(
+    key: K,
+    error: string | null,
+    issues: FieldIssue[] = []
+  ): void {
+    const field = this.fields[key];
+    const nextIssues = error ? issues : [];
+    if (field.error !== error || !isEqual(field.issues, nextIssues)) {
+      field.error = error;
+      field.issues = nextIssues;
+      this.notify(key, field);
     }
   }
 
+  /**
+   * Applies errors to all fields (fields missing from `newErrors` are
+   * cleared). When `newErrors` is the object a `validated` handler received,
+   * the validators' nested issues are applied too.
+   */
   setErrors(newErrors: Partial<Record<keyof T, string>>): void {
+    const issues: Issues<T> = this.issuesByErrors.get(newErrors) ?? {};
     (Object.keys(this.fields) as (keyof T)[]).forEach((key) => {
-      this.setError(key, newErrors[key] || null);
+      this.setError(key, newErrors[key] || null, issues[key] ?? []);
     });
   }
 
@@ -335,7 +392,8 @@ export class Form<T extends Values, O = T> {
         value: values[key as keyof T],
         error: null,
         isTouched: false,
-        isDirty: false
+        isDirty: false,
+        issues: []
       };
       return acc;
     }, {} as FieldSet<T>);
@@ -350,9 +408,14 @@ export class Form<T extends Values, O = T> {
     // Output per validator, by registration index (`NO_OUTPUT` when none).
     const outputs: unknown[] = this.validators.map(() => NO_OUTPUT);
 
+    // Nested issues per validator, by registration index.
+    const issuesByValidator: Issues<T>[] = this.validators.map(() => ({}));
+
     const collect = (result: ValidatorResult<T>, index: number) => {
-      if (isValidatorOutput(result)) {
-        outputs[index] = result[OUTPUT];
+      if (isDetailedResult(result)) {
+        const details = result[DETAILS];
+        outputs[index] = details.output;
+        issuesByValidator[index] = details.issues;
         if (result.errors) Object.assign(errors, result.errors);
       } else if (result) {
         Object.assign(errors, result);
@@ -393,6 +456,16 @@ export class Form<T extends Values, O = T> {
     this.isValidating = false;
 
     if (Object.keys(errors).length > 0) {
+      // Concatenated in registration order, like `parsed` output.
+      const issues: Issues<T> = {};
+      issuesByValidator.forEach((validatorIssues) => {
+        (Object.keys(validatorIssues) as (keyof T)[]).forEach((key) => {
+          issues[key] = [...(issues[key] ?? []), ...(validatorIssues[key] ?? [])];
+        });
+      });
+      if (Object.keys(issues).length > 0) {
+        this.issuesByErrors.set(errors, issues);
+      }
       this.emit('validated', values, errors);
     } else {
       // The last registered validator that provided output wins; without
