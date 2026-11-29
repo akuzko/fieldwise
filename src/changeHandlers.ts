@@ -1,6 +1,8 @@
 import type { Values, Form } from './Form';
 
-export default function changeHandlers<T extends Values>(form: Form<T>) {
+export default function changeHandlers<T extends Values, O>(
+  form: Form<T, O>
+) {
   form.on('change', (name, value) => {
     form.setValue(name, value);
   });
