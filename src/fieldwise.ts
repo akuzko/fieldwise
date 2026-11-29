@@ -1,4 +1,5 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import type { DependencyList } from 'react';
 import { Form } from './Form';
 import logFormEvents from './logFormEvents';
 import changeHandlers from './changeHandlers';
@@ -31,6 +32,116 @@ type FormHooks<T extends Values> = {
   useForm(): FormCommons<T> & { fields: FieldSet<T> };
 };
 
+type SliceState<T extends Values, K extends keyof T> = {
+  form: Form<T>;
+  keysId: string;
+  fields: Pick<FieldSet<T>, K>;
+  isValidating: boolean;
+};
+
+/**
+ * Subscribes a component to `keys` of `form`. Shared by the module-level hooks
+ * returned from `.hooks()` and by the per-component `useFieldwise` hook.
+ */
+function useFormSlice<T extends Values, K extends keyof T>(
+  form: Form<T>,
+  keysArg: readonly K[]
+): FormCommons<T> & { fields: FieldSet<Pick<T, K>> } {
+  // Key the subscription on the contents of `keys`, not the array identity,
+  // so an inline literal like `useSlice(['a', 'b'])` doesn't resubscribe on
+  // every render.
+  const keysId = JSON.stringify(keysArg);
+  const keys = useMemo(() => keysArg, [keysId]);
+
+  const [state, setState] = useState<SliceState<T, K>>(() => ({
+    form,
+    keysId,
+    fields: form.getSlice(keys),
+    isValidating: form.isValidating
+  }));
+
+  // The form instance (e.g. re-created by `useFieldwise`) or the set of keys
+  // changed since `state` was built: rebuild it during render, so this render
+  // already reflects the new form instead of the previous one.
+  let current = state;
+  if (state.form !== form || state.keysId !== keysId) {
+    current = {
+      form,
+      keysId,
+      fields: form.getSlice(keys),
+      isValidating: form.isValidating
+    };
+    setState(current);
+  }
+  const { fields, isValidating } = current;
+
+  useEffect(() => {
+    const unsubscribers: FieldUnsubscribeFn[] = [];
+
+    // Ignore notifications that arrive after a render has already switched
+    // to another form or key set but before this effect is cleaned up.
+    const isCurrent = (prev: SliceState<T, K>) =>
+      prev.form === form && prev.keysId === keysId;
+
+    const updateFields = () => {
+      setState((prev) =>
+        isCurrent(prev) ? { ...prev, fields: form.getSlice(keys) } : prev
+      );
+    };
+    const setIsValidating = (isValidating: boolean) => {
+      setState((prev) => (isCurrent(prev) ? { ...prev, isValidating } : prev));
+    };
+
+    keys.forEach((key) => {
+      unsubscribers.push(form.subscribeField(key, updateFields));
+    });
+    unsubscribers.push(form.on('validationStart', () => setIsValidating(true)));
+    unsubscribers.push(form.on('validated', () => setIsValidating(false)));
+
+    return () => {
+      unsubscribers.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [form, keys, keysId]);
+
+  const emit: EmitFnEnhanced<T> = useMemo(() => {
+    const emitFn = form.emit.bind(form);
+
+    return Object.assign(emitFn, {
+      later: form.emitLater.bind(form)
+    });
+  }, [form]);
+  const once = useMemo(() => form.once.bind(form), [form]);
+  // Derived from `fields` (which changes on every field notification) so it
+  // stays current while `keys` is stable across renders.
+  const isTouched = useMemo(() => {
+    return keys.some((key) => form.get(key).isTouched);
+  }, [form, keys, fields]);
+
+  const inputProps = useCallback(
+    <N extends keyof T>(name: N): InputProps<N, T[N]> => {
+      const field = fields[name as unknown as K];
+      return {
+        name,
+        value: field.value as unknown as T[N],
+        onChange: (value: T[N]) => {
+          form.emit('change', name, value);
+        },
+        error: field.error
+      };
+    },
+    [form, fields]
+  );
+
+  return {
+    fields: fields as unknown as FieldSet<Pick<T, K>>,
+    isTouched,
+    isValidating,
+    emit,
+    once,
+    i: inputProps
+  };
+}
+
 type PluginFunction<T extends Values, TArgs extends unknown[] = []> = (
   form: Form<T>,
   ...args: TArgs
@@ -50,89 +161,15 @@ export class FormBuilder<T extends Values> {
     errorHandlers(this.form);
   }
 
-  get useSlice(): FormHooks<T>['useSlice'] {
-    return (keysArg) => {
-      // Key the subscription on the contents of `keys`, not the array identity,
-      // so an inline literal like `useSlice(['a', 'b'])` doesn't resubscribe on
-      // every render.
-      const keysId = JSON.stringify(keysArg);
-      const keys = useMemo(() => keysArg, [keysId]);
+  // Defined once per builder (not as getters) so the hook functions have a
+  // stable identity and can be passed down to child components.
+  readonly useSlice: FormHooks<T>['useSlice'] = (keys) =>
+    useFormSlice(this.form, keys);
 
-      const [fields, setFields] = useState(() => this.form.getSlice(keys));
-      const [isValidating, setIsValidating] = useState(this.form.isValidating);
-      const fieldsKeysId = useRef(keysId);
-
-      useEffect(() => {
-        const unsubscribers: FieldUnsubscribeFn[] = [];
-
-        const updateFields = () => {
-          setFields(this.form.getSlice(keys));
-        };
-
-        // The set of keys changed since `fields` was built: refresh it now
-        // instead of waiting for the next field notification.
-        if (fieldsKeysId.current !== keysId) {
-          fieldsKeysId.current = keysId;
-          updateFields();
-        }
-
-        keys.forEach((key) => {
-          const unsubscribe = this.form.subscribeField(key, updateFields);
-          unsubscribers.push(unsubscribe);
-        });
-
-        const unsubscribeValidationStart = this.form.on('validationStart', () =>
-          setIsValidating(true)
-        );
-        const unsubscribeValidated = this.form.on('validated', () => {
-          setIsValidating(false);
-        });
-
-        return () => {
-          unsubscribers.forEach((unsubscribe) => unsubscribe());
-          unsubscribeValidationStart();
-          unsubscribeValidated();
-        };
-      }, [keys, keysId]);
-
-      const emit: EmitFnEnhanced<T> = useMemo(() => {
-        const emitFn = this.form.emit.bind(this.form);
-
-        return Object.assign(emitFn, {
-          later: this.form.emitLater.bind(this.form)
-        });
-      }, []);
-      const once = useMemo(() => this.form.once.bind(this.form), []);
-      // Derived from `fields` (which changes on every field notification) so it
-      // stays current now that `keys` is stable across renders.
-      const isTouched = useMemo(() => {
-        return keys.some((key) => this.form.get(key).isTouched);
-      }, [keys, fields]);
-
-      const inputProps = useCallback(
-        <K extends keyof T>(name: K): InputProps<K, T[K]> => {
-          const field = fields[name as unknown as keyof typeof fields];
-          return {
-            name,
-            value: field.value as unknown as T[K],
-            onChange: (value: T[K]) => {
-              this.form.emit('change', name, value);
-            },
-            error: field.error
-          };
-        },
-        [fields]
-      );
-
-      return { fields, isTouched, isValidating, emit, once, i: inputProps };
+  readonly useForm: FormHooks<T>['useForm'] = () =>
+    useFormSlice(this.form, this.allKeys) as FormCommons<T> & {
+      fields: FieldSet<T>;
     };
-  }
-
-  get useForm(): FormHooks<T>['useForm'] {
-    return () => {
-      return this.useSlice(this.allKeys) as FormCommons<T> & { fields: FieldSet<T> };
-    };
-  }
 
   use<TArgs extends unknown[]>(
     plugin: PluginFunction<T, TArgs>,
@@ -148,6 +185,53 @@ export class FormBuilder<T extends Values> {
       useForm: this.useForm
     };
   }
+}
+
+export type UseFieldwiseResult<T extends Values> = FormCommons<T> & {
+  fields: FieldSet<T>;
+  /**
+   * A `useSlice` hook bound to this component's form instance. Pass it to
+   * child components (via props or context) so they can subscribe to a subset
+   * of fields. Its identity changes only when the instance is re-created.
+   */
+  useSlice: FormHooks<T>['useSlice'];
+};
+
+const depsChanged = (prev: DependencyList, next: DependencyList): boolean =>
+  prev.length !== next.length ||
+  prev.some((dep, index) => !Object.is(dep, next[index]));
+
+/**
+ * Creates and owns a form instance for the calling component.
+ *
+ * `factory` runs on mount and again whenever `deps` change (compared with
+ * `Object.is`, like `useMemo`). Without `deps`, the instance lives for the
+ * whole lifetime of the component. Subscriptions are released on unmount.
+ *
+ * ```tsx
+ * const { fields, i, emit, once } = useFieldwise(
+ *   () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
+ *   [item.id]
+ * );
+ * ```
+ */
+export function useFieldwise<T extends Values>(
+  factory: () => FormBuilder<T>,
+  deps: DependencyList = []
+): UseFieldwiseResult<T> {
+  // A ref rather than `useMemo`: React may discard memoized values, which
+  // would silently reset the form.
+  const ref = useRef<{ builder: FormBuilder<T>; deps: DependencyList } | null>(
+    null
+  );
+  if (ref.current === null || depsChanged(ref.current.deps, deps)) {
+    ref.current = { builder: factory(), deps };
+  }
+  const { builder } = ref.current;
+
+  const result = builder.useForm();
+
+  return { ...result, useSlice: builder.useSlice };
 }
 
 export const fieldwise = <T extends Values>(

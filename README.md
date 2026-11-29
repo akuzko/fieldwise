@@ -18,6 +18,7 @@ Fieldwise is a lightweight, event-driven form library that provides precise cont
 - **Plugin system** - Extensible with custom validation and behavior
 - **Performance** - Fine-grained subscriptions prevent unnecessary re-renders
 - **Zod validation** - Built-in Zod schema validation
+- **Per-component instances** - One form definition for many records with `useFieldwise`
 
 ## Installation
 
@@ -193,6 +194,54 @@ Hook that subscribes to specific form fields.
 ```typescript
 const { fields, emit, i } = useUserSlice(['email', 'name']);
 // Only re-renders when email or name changes
+```
+
+### `useFieldwise(factory, deps?)`
+
+Hook that creates and owns a form instance for the calling component. Use it when one form definition is used for many records, such as an "edit item" form whose initial values come from the item being edited.
+
+```tsx
+function EditItem({ item }: { item: Item }) {
+  const { fields, i, emit, once, isValidating, useSlice } = useFieldwise(
+    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
+    [item.id] // re-create the instance when these change
+  );
+  // ...
+}
+```
+
+- `factory` builds the form with `fieldwise(...)` and any plugins. It runs on mount and again when `deps` change (compared with `Object.is`, like `useMemo`). Without `deps`, the instance lives as long as the component.
+- Unchanged `deps` keep the current values, errors and touched state across re-renders, even if `factory` would now produce different initial values.
+- Subscriptions are released on unmount and when the instance is re-created.
+
+**Returns:** everything `useForm()` returns, plus:
+
+- `useSlice: (keys) => ...` - A `useSlice` hook bound to this instance. Pass it to child components (via props or context) so they subscribe to a subset of fields. Its identity only changes when the instance is re-created.
+
+```tsx
+function EditItem({ item }: { item: Item }) {
+  const { emit, once, useSlice } = useFieldwise(
+    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
+    [item.id]
+  );
+
+  return (
+    <>
+      <ContactFields useSlice={useSlice} />
+      {/* ... */}
+    </>
+  );
+}
+
+function ContactFields({ useSlice }: { useSlice: UseFieldwiseResult<ItemValues>['useSlice'] }) {
+  const { i } = useSlice(['email', 'phone']);
+  return (
+    <>
+      <Input {...i('email')} />
+      <Input {...i('phone')} />
+    </>
+  );
+}
 ```
 
 ### Events
@@ -508,6 +557,19 @@ function MyComponent() {
 ```
 
 This is intentional - it provides clear separation and follows patterns from other form libraries (React Hook Form, Formik).
+
+### Module-Level Hooks vs Per-Component Instances
+
+`fieldwise(...).hooks()` creates **one** form instance at module scope, shared by every component that calls its `useForm` / `useSlice`. [`useFieldwise`](#usefieldwisefactory-deps) creates one instance **per component**.
+
+| Use module-level `.hooks()` when... | Use `useFieldwise` when... |
+| --- | --- |
+| The app shows one instance of the form at a time (sign-up, checkout, settings) | One form definition is used for many records (edit item A, then item B) |
+| Initial values are known at import time | Initial values are only known on mount, e.g. from an API response |
+| Distant components should share the form without passing anything down | Several instances can be mounted at once (side-by-side editors, list rows) |
+| Form state should survive the component unmounting | Each mount should start fresh, with no leftover values or errors |
+
+With `.hooks()`, editing different records requires `emit('reset', values)` whenever the record changes, and two editors mounted at once would edit the same values. `useFieldwise` avoids both: key the instance on the record (`[item.id]`) and each mount gets its own values, errors and validation.
 
 ### Nested Data Structures
 

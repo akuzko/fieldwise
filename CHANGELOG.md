@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`useFieldwise(factory, deps?)` hook** - Creates and owns a form instance per component, for one form definition used for many records (e.g. an "edit item" form whose initial values come from an API). The factory reuses the existing builder and plugins (`() => fieldwise(values).use(zod(schema))`), runs on mount and again when `deps` change, and the instance's subscriptions are released on unmount. Returns the same shape as `useForm()`, plus a `useSlice` hook bound to the instance for child components. Module-level `.hooks()` is unchanged ([#3](https://github.com/akuzko/fieldwise/issues/3)).
+- **`UseFieldwiseResult<T>` type** - The return type of `useFieldwise`.
+
+### Changed
+
+- `useForm` / `useSlice` returned by `.hooks()` now have a stable identity per builder (`builder.hooks().useForm === builder.hooks().useForm`).
+
 ### Fixed
 
 - **Stable subscriptions in `useForm` / `useSlice`** - The hooks no longer unsubscribe and resubscribe every field (and the `validationStart` / `validated` listeners) on every render. Subscriptions are now keyed on the contents of the `keys` array rather than its identity, so inline literals like `useSlice(['a', 'b'])` and `useForm()` subscribe once per mount ([#6](https://github.com/akuzko/fieldwise/issues/6)).
