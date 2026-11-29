@@ -150,12 +150,23 @@ The `i()` function generates all necessary props for controlled inputs:
 
 ## API Reference
 
-### `fieldwise(initialValues)`
+### `fieldwise(initialValues, options?)`
 
 Creates a form builder with the specified initial values.
 
 ```typescript
 const builder = fieldwise({ name: '', email: '' });
+```
+
+**Options:**
+
+- `isEqual?: (a: unknown, b: unknown) => boolean` - How a field's value is compared with its snapshot value to compute `isDirty`. Defaults to a structural comparison: primitives compare with `Object.is`, arrays and plain objects compare recursively, and `Date`s compare by time. Other objects (class instances, `Map`, `Set`) are equal only to themselves.
+
+```typescript
+const builder = fieldwise(
+  { name: '' },
+  { isEqual: (a, b) => String(a).trim() === String(b).trim() }
+);
 ```
 
 ### `.use(plugin)`
@@ -180,10 +191,11 @@ Hook that subscribes to all form fields.
 
 **Returns:**
 
-- `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched }`
+- `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched, isDirty }`
 - `emit: EmitFn` - Function to trigger events
 - `once: OneTimeFn` - Function to listen to events once
-- `isTouched: boolean` - Whether any field has been modified
+- `isTouched: boolean` - Whether any field has been modified. Stays `true` once set, until `reset`.
+- `isDirty: boolean` - Whether any field's value differs from the snapshot taken at creation or at the last `reset`. Changing a field and changing it back makes it clean again.
 - `isValidating: boolean` - Whether async validation is currently running
 - `i: InputHelper` - Function to generate input props
 
@@ -195,6 +207,8 @@ Hook that subscribes to specific form fields.
 const { fields, emit, i } = useUserSlice(['email', 'name']);
 // Only re-renders when email or name changes
 ```
+
+Returns the same shape as `useForm()`, with `isTouched` and `isDirty` computed from the subscribed fields only.
 
 ### `useFieldwise(factory, deps?)`
 
@@ -254,7 +268,7 @@ Available events:
 - `touchMany` - Mark multiple fields as touched: `emit('touchMany', [key1, key2])`
 - `validate` - Validation requested: `emit('validate')`
 - `validated` - Validation completed: `once('validated', (values, errors) => {})`
-- `reset` - Form reset: `emit('reset', snapshot?)`
+- `reset` - Form reset: `emit('reset', snapshot?)`. Replaces all values, clears errors and touched state, and makes `snapshot` (or the initial values, when omitted) the new baseline for `isDirty`.
 
 ## Validation
 
@@ -369,6 +383,43 @@ function RegistrationForm() {
   );
 }
 ```
+
+### Save Only When Changed
+
+`isDirty` compares current values with the snapshot taken at creation or at the last `reset`. Unlike `isTouched`, it becomes `false` again when the user changes a field back. Use it to enable "Save" only when there is something to save, to warn about unsaved changes, or to mark modified fields:
+
+```tsx
+function EditItem({ item }: { item: Item }) {
+  const { fields, i, emit, once, isDirty } = useFieldwise(
+    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
+    [item.id]
+  );
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    emit.later('validate');
+    once('validated', async (values, errors) => {
+      if (errors) return emit('errors', errors);
+
+      const saved = await api.updateItem(item.id, values);
+      // Make the saved values the new baseline, so isDirty is false again.
+      emit('reset', toFormValues(saved));
+    });
+  };
+
+  return (
+    <form onSubmit={handleSubmit}>
+      <Input {...i('name')} placeholder="Name" />
+      {fields.name.isDirty && <small>Modified</small>}
+      <button type="submit" disabled={!isDirty}>Save</button>
+    </form>
+  );
+}
+```
+
+Fields compare structurally by default, so a field holding `string[]` or a plain object is clean whenever its contents match the snapshot, even if it is a new array or object. Pass `isEqual` to `fieldwise()` to compare differently.
+
+Values are compared, not mutated: update array and object fields immutably (`emit('change', 'tags', [...tags, tag])`), as with any change.
 
 ### Debug Mode
 
