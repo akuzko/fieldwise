@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, expectTypeOf } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { z } from 'zod';
-import { fieldwise, FormBuilder } from '../fieldwise';
-import { zod } from '../zod';
-import { Form, withIssues } from '../Form';
-import type { FieldIssue, Values } from '../Form';
+import { fieldwise, FormBuilder } from '../fieldwise.js';
+import { zod } from '../zod.js';
+import { Form, withIssues } from '../Form.js';
+import type { FieldIssue, Values } from '../Form.js';
 
 const schema = z.object({
   title: z.string().min(1, 'Title is required'),

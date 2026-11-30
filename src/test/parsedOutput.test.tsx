@@ -1,10 +1,10 @@
 import { describe, it, expect, vi, expectTypeOf } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { z } from 'zod';
-import { fieldwise, useFieldwise, FormBuilder } from '../fieldwise';
-import { zod } from '../zod';
-import { Form, withOutput } from '../Form';
-import type { Errors } from '../Form';
+import { fieldwise, useFieldwise, FormBuilder } from '../fieldwise.js';
+import { zod } from '../zod.js';
+import { Form, withOutput } from '../Form.js';
+import type { Errors } from '../Form.js';
 
 const itemSchema = z.object({
   name: z.string().trim().min(1, 'Name is required'),

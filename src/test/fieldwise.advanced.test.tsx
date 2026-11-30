@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { fieldwise, getValues } from '../fieldwise';
+import { fieldwise, getValues } from '../fieldwise.js';
 
 describe('fieldwise - Advanced Features', () => {
   describe('isTouched computed value', () => {

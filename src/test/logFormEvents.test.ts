@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { FormBuilder } from '../fieldwise';
-import { Form } from '../Form';
+import { FormBuilder } from '../fieldwise.js';
+import { Form } from '../Form.js';
 
 describe('logFormEvents', () => {
   let consoleLogSpy: any;

@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { fieldwise } from '../fieldwise';
+import { fieldwise } from '../fieldwise.js';
 import { z } from 'zod';
-import { zod } from '../zod';
-import { Form } from '../Form';
+import { zod } from '../zod.js';
+import { Form } from '../Form.js';
 
 describe('fieldwise', () => {
   describe('useForm hook', () => {

@@ -1,5 +1,5 @@
-import { Form as FormClass } from './Form';
-import type { Values, Form, DebugMode, DebugModeConfig } from './Form';
+import { Form as FormClass } from './Form.js';
+import type { Values, Form, DebugMode, DebugModeConfig } from './Form.js';
 
 const allEventTypes = [
   'change',

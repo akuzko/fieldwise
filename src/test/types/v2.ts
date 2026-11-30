@@ -12,9 +12,9 @@ import type {
   UseFieldwiseResult,
   ValidateOnOptions,
   ValidateOnTrigger
-} from '../../types/api';
+} from '../../types/api.js';
 
-export type * from '../../types/api';
+export type * from '../../types/api.js';
 
 /** The root path: errors that belong to the form as a whole. */
 export declare const ROOT: RootPath;

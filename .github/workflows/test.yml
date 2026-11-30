@@ -27,6 +27,9 @@ jobs:
       - name: Run tests
         run: npm run test:coverage
 
+      - name: Build and import from plain Node
+        run: npm run build && npm run test:esm
+
       - name: Upload results to Codecov
         uses: codecov/codecov-action@v5
         with:

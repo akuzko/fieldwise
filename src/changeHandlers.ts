@@ -1,4 +1,4 @@
-import type { Values, Form } from './Form';
+import type { Values, Form } from './Form.js';
 
 export default function changeHandlers<T extends Values, O>(
   form: Form<T, O>

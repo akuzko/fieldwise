@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { FormBuilder } from '../fieldwise';
-import { zod } from '../zod';
+import { FormBuilder } from '../fieldwise.js';
+import { zod } from '../zod.js';
 import { z } from 'zod';
 
 describe('zod validation plugin', () => {

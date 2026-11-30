@@ -1,7 +1,7 @@
 import { z } from 'zod';
-import { withOutput, withIssues, FORM_ERROR } from './Form';
-import type { Form, Values, Errors, Issues } from './Form';
-import type { OutputPlugin } from './fieldwise';
+import { withOutput, withIssues, FORM_ERROR } from './Form.js';
+import type { Form, Values, Errors, Issues } from './Form.js';
+import type { OutputPlugin } from './fieldwise.js';
 
 /**
  * Validates form values with a Zod schema. Form values must be assignable to

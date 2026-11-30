@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { FormBuilder } from '../fieldwise';
+import { FormBuilder } from '../fieldwise.js';
 
 describe('Form - Advanced Features', () => {
   describe('event unsubscribe', () => {

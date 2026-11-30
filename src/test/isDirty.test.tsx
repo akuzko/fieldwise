@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
-import { fieldwise, useFieldwise } from '../fieldwise';
-import { Form } from '../Form';
-import { isEqual } from '../isEqual';
+import { fieldwise, useFieldwise } from '../fieldwise.js';
+import { Form } from '../Form.js';
+import { isEqual } from '../isEqual.js';
 
 describe('isEqual', () => {
   it('compares primitives with Object.is', () => {

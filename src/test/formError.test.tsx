@@ -1,10 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { z } from 'zod';
-import { fieldwise, FormBuilder } from '../fieldwise';
-import { zod } from '../zod';
-import { Form, FORM_ERROR } from '../Form';
-import type { Values } from '../Form';
+import { fieldwise, FormBuilder } from '../fieldwise.js';
+import { zod } from '../zod.js';
+import { Form, FORM_ERROR } from '../Form.js';
+import type { Values } from '../Form.js';
 
 const passwordSchema = z
   .object({

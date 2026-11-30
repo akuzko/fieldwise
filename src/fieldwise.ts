@@ -1,9 +1,9 @@
 import { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import type { DependencyList } from 'react';
-import { Form } from './Form';
-import logFormEvents from './logFormEvents';
-import changeHandlers from './changeHandlers';
-import errorHandlers from './errorHandlers';
+import { Form } from './Form.js';
+import logFormEvents from './logFormEvents.js';
+import changeHandlers from './changeHandlers.js';
+import errorHandlers from './errorHandlers.js';
 
 import type {
   Values,
@@ -12,7 +12,7 @@ import type {
   EmitFn,
   FieldUnsubscribeFn,
   FormOptions
-} from './Form';
+} from './Form.js';
 
 type EmitFnEnhanced<T extends Values, O = T> = EmitFn<T, O> & {
   later: EmitFn<T, O>;

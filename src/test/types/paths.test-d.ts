@@ -1,6 +1,6 @@
 // Type-level tests: checked by `tsc -p prototype/v2`, never executed.
 import { expectTypeOf } from 'vitest';
-import type { ArrayPath, Path, PathOf, PathValue } from '../../types/paths';
+import type { ArrayPath, Path, PathOf, PathValue } from '../../types/paths.js';
 
 type Order = {
   id: number;

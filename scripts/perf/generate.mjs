@@ -4,7 +4,7 @@
 const [sections = 10, fields = 10, usages = 100] = process.argv.slice(2).map(Number);
 const only = process.env.KIND === undefined ? null : Number(process.env.KIND);
 
-const lines = [`import { fieldwise } from '../../../src/test/types/v2';`, ``, `type Values = {`];
+const lines = [`import { fieldwise } from '../../../src/test/types/v2.js';`, ``, `type Values = {`];
 for (let s = 0; s < sections; s++) {
   lines.push(`  section${s}: {`);
   for (let f = 0; f < fields; f++) lines.push(`    field${f}: ${f % 3 ? 'string' : 'number'};`);

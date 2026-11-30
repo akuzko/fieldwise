@@ -3,9 +3,9 @@ import type { ReactNode } from 'react';
 import { describe, it, expect, vi, expectTypeOf } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { z } from 'zod';
-import { fieldwise, useFieldwise, FormBuilder } from '../fieldwise';
-import { zod } from '../zod';
-import type { Form } from '../Form';
+import { fieldwise, useFieldwise, FormBuilder } from '../fieldwise.js';
+import { zod } from '../zod.js';
+import type { Form } from '../Form.js';
 
 type Item = { id: number; name: string; email: string };
 

@@ -2,11 +2,11 @@
  * Public types of the v2 API. Behaviour that types can't express is specified
  * in the doc comments here.
  */
-import type { ArrayPath, Path, PathValue } from './paths';
-import type { StandardSchemaV1 } from './standardSchema';
+import type { ArrayPath, Path, PathValue } from './paths.js';
+import type { StandardSchemaV1 } from './standardSchema.js';
 
-export type { ArrayPath, Path, PathOf, PathValue } from './paths';
-export type { StandardSchemaV1 } from './standardSchema';
+export type { ArrayPath, Path, PathOf, PathValue } from './paths.js';
+export type { StandardSchemaV1 } from './standardSchema.js';
 
 /* -------------------------------------------------------------------------- */
 /* Errors                                                                     */
