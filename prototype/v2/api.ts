@@ -24,6 +24,12 @@ export type RootPath = '';
  */
 export type Errors<T> = { readonly [P in Path<T> | RootPath]?: string };
 
+/**
+ * An issue with an array path from the form root. Standard Schema issues
+ * (`result.issues` of any schema library) have this shape.
+ */
+export type Issue = StandardSchemaV1.Issue;
+
 export type ValidatorContext<T> = {
   /** Report an error. The path is checked against the form values. */
   addError(path: Path<T> | RootPath, message: string): void;
@@ -141,8 +147,15 @@ export type FormApi<T, O> = {
   /** Replace the values and the dirty baseline; defaults to the initial values. */
   reset(values?: T): void;
   setError(path: Path<T> | RootPath, error: string | null): void;
-  /** Replace all errors, e.g. with the ones a server returned. */
-  setErrors(errors: Errors<T>): void;
+  /**
+   * Replace all errors, e.g. with the ones a server returned. Accepts an
+   * errors object, or a list of issues with array paths from the form root
+   * (the shape schema libraries and many APIs use):
+   * `[{ path: ['tags', 2], message: 'already taken' }]`. A list is runtime
+   * data, so its paths aren't checked at compile time; issues without a path
+   * go to the root, and the first message for a path wins.
+   */
+  setErrors(errors: Errors<T> | readonly Issue[]): void;
   validate(): Promise<ValidationResult<T, O>>;
   submit: SubmitHandler<T, O>;
 };

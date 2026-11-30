@@ -194,6 +194,16 @@ function serverErrors() {
   // @ts-expect-error unknown path
   setErrors({ 'customer.phone': 'Invalid' });
   setError('', 'Could not save');
+  // Issue lists from an API (or any schema library) are accepted as they are.
+  setErrors([
+    { path: ['tags', 2], message: 'already taken' },
+    { path: ['headers', 'X-Token'], message: 'Invalid token' },
+    { message: 'Could not save' }
+  ]);
+  const apiIssues: { path: (string | number)[]; message: string }[] = [];
+  setErrors(apiIssues);
+  // @ts-expect-error an issue needs a message
+  setErrors([{ path: ['tags'] }]);
   // From an untyped response: cast, or a runtime-checked helper.
   const fromServer: Record<string, string> = {};
   setErrors(fromServer as Errors<OrderValues>);
