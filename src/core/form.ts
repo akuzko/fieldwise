@@ -24,7 +24,9 @@ export type PluginFn<T, O> = (form: FormCore<T, O>) => void | (() => void);
 export class FormCore<T, O = T> {
   readonly store: FormStore<T>;
   readonly validation: Validation<T>;
+  private plugins: PluginFn<T, O>[] = [];
   private cleanups: (() => void)[] = [];
+  private active = true;
 
   constructor(initialValues: T, options: StoreOptions = {}) {
     this.store = new FormStore(initialValues, options);
@@ -38,13 +40,29 @@ export class FormCore<T, O = T> {
   }
 
   use(plugin: PluginFn<T, O>): void {
+    this.plugins.push(plugin);
+    if (this.active) this.runPlugin(plugin);
+  }
+
+  private runPlugin(plugin: PluginFn<T, O>): void {
     const cleanup = plugin(this);
     if (typeof cleanup === 'function') this.cleanups.push(cleanup);
   }
 
   /** Runs plugin cleanups, e.g. when a per-component form unmounts. */
   dispose(): void {
+    this.active = false;
     this.cleanups.splice(0).forEach((cleanup) => cleanup());
+  }
+
+  /**
+   * Re-applies the plugins after `dispose()`, e.g. when React StrictMode
+   * re-runs an effect on the same form. Does nothing while active.
+   */
+  activate(): void {
+    if (this.active) return;
+    this.active = true;
+    this.plugins.forEach((plugin) => this.runPlugin(plugin));
   }
 
   /* Reading ---------------------------------------------------------------- */
