@@ -6,870 +6,478 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Documentation](https://img.shields.io/badge/docs-fieldwise.dev-blue)](https://fieldwise.dev)
 
-**Type-safe, reactive form management for React with fine-grained field subscriptions.**
+**Type-safe, reactive form management for React, with nested paths and fine-grained field subscriptions.**
 
-Fieldwise is a lightweight, event-driven form library that provides precise control over component re-renders through field-level subscriptions. No more unnecessary re-renders from unrelated field changes.
+Components subscribe to the paths they read, such as `'customer.name'` or `'items.2.qty'`, and re-render only when those change. Paths are fully typed: a typo or a wrong value type is a compile error.
+
+> This is the README for **fieldwise 2**. For 1.x, see the [`1.x` branch](https://github.com/akuzko/fieldwise/tree/1.x). Coming from 1.x? See [Migrating from 1.x](#migrating-from-1x).
 
 ## Features
 
-- **Fine-grained reactivity** - Subscribe to specific fields, not entire form state
-- **Type-safe** - Full TypeScript support with type inference
-- **Lightweight** - Event-driven architecture with no state in React components
-- **Plugin system** - Extensible with custom validation and behavior
-- **Performance** - Fine-grained subscriptions prevent unnecessary re-renders
-- **Zod validation** - Built-in Zod schema validation
-- **Per-component instances** - One form definition for many records with `useFieldwise`
+- **Nested forms:** objects and arrays at any depth, addressed by typed dotted paths.
+- **Fine-grained subscriptions:** a field re-renders only when its value, its errors or its state change.
+- **Any schema library:** validation through [Standard Schema](https://standardschema.dev): zod (3.24+ and 4), Valibot, ArkType and others. The schema's output type flows into `submit`.
+- **Ordered validation pipeline:** async checks that run only when earlier validation passed, such as a uniqueness check after the schema accepts the value.
+- **Errors as plain JSON**, keyed by path. Server responses can be applied as they arrive.
+- **Arrays with stable keys**: rows keep their identity (and their errors) when items are added, removed or moved.
+- **`isDirty`** against the initial or last saved values, compared structurally.
+- **Native ES module**, no dependencies besides React.
 
 ## Installation
 
 ```bash
-npm install fieldwise zod
-# or
-yarn add fieldwise zod
-# or
-pnpm add fieldwise zod
+npm install fieldwise
 ```
 
-**Peer dependencies:**
-
-- React 18+ or React 19+
-- Zod 3.x, 4.x (optional, only if using validation)
+**Peer dependency:** React 18 or 19. **TypeScript:** 5.0 or later. Install a schema library if you want one, e.g. `npm install zod`.
 
 ## Quick Start
 
-```typescript
-import { fieldwise, zod } from 'fieldwise';
+```tsx
+import { fieldwise } from 'fieldwise';
 import { z } from 'zod';
 
-// Define your schema
 const userSchema = z.object({
-  name: z.string().min(1, 'Name is required'),
-  email: z.string().email('Invalid email address')
+  name: z.string().trim().min(1, 'Name is required'),
+  email: z.email('Invalid email'),
+  address: z.object({ city: z.string().min(1, 'City is required') })
 });
 
-// Create form hooks
-const { useForm, useSlice } = fieldwise({
+type UserValues = z.input<typeof userSchema>;
+
+const user = fieldwise<UserValues>({
   name: '',
-  email: ''
-})
-  .use(zod(userSchema))
-  .hooks();
+  email: '',
+  address: { city: '' }
+}).schema(userSchema);
 
-// Export for use in components
-export { useForm as useUserForm, useSlice as useUserSlice };
-```
+function TextInput({ label, value, onChange, onBlur, error }: {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onBlur: () => void;
+  error: string | null;
+}) {
+  return (
+    <label>
+      {label}
+      <input value={value} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
+      {error && <span className="error">{error}</span>}
+    </label>
+  );
+}
 
-```typescript
-// In your component
-import { useUserForm } from './userForm';
-import Input from 'components/Input';
-// ^- Input is a simple custom wrapper that consumes 4 properties generated
-// by `i` function call: `name`, `value`, `onChange(value: <InferredType>) => void`
-// and `error`.
+function NameField() {
+  const name = user.useField('name'); // re-renders only for 'name'
+  return <TextInput label="Name" {...name.input()} />;
+}
+
+function CityField() {
+  const city = user.useField('address.city');
+  return <TextInput label="City" {...city.input()} />;
+}
 
 function UserForm() {
-  const { i, submit, isValidating } = useUserForm();
-
-  // Validates the form, then calls back with the schema output on success.
-  // On failure, errors are assigned to the inputs instead.
-  const handleSubmit = submit((user) => {
-    console.log('Submitting:', user);
-  });
+  const { submit, isSubmitting, formError } = user.useForm();
 
   return (
-    <form onSubmit={handleSubmit}>
-      <Input {...i('name')} placeholder="Name" />
-      <Input {...i('email')} type="email" placeholder="Email" />
-
-      <button type="submit" disabled={isValidating}>
-        {isValidating ? 'Validating...' : 'Submit'}
-      </button>
+    <form
+      onSubmit={submit(async (output) => {
+        await api.saveUser(output); // output: z.output<typeof userSchema>
+      })}
+    >
+      <NameField />
+      <CityField />
+      {formError && <p className="error">{formError}</p>}
+      <button disabled={isSubmitting}>Save</button>
     </form>
   );
 }
 ```
 
-## Core Concepts
+## Core concepts
 
-### Fine-Grained Subscriptions
+### Paths
 
-Unlike traditional form libraries, Fieldwise allows you to subscribe to specific fields:
+Every value in the form has a path: `'name'`, `'address.city'`, `'items.0.sku'`, `'headers.X-Token'`. Paths are checked against the values type, and so are values written to them:
 
-```typescript
-// Subscribe to ALL fields (re-renders on any change)
-const { fields } = useUserForm();
-
-// Subscribe to SPECIFIC fields only (re-renders only when email changes)
-const { fields } = useUserSlice(['email']);
+```ts
+user.useField('address.city'); // FieldApi<string>
+user.useField('address.cty'); // compile error
+const qty = order.useField(`items.${index}.qty`); // template literals are typed too
 ```
 
-### Event-Driven Architecture
+`''` is the root path: the whole form. Errors there are form-level errors (exported as `ROOT`).
 
-Fieldwise uses an event system for all state changes:
+`Date`, `Blob`, `Map`, `Set`, functions and primitives are single values with no sub-paths. Record keys that contain a dot can't be addressed.
 
-```typescript
-const { emit, once, fields } = useUserForm();
+### Fine-grained subscriptions
 
-// Update a field
-emit('change', 'name', 'John Doe');
+A hook subscribes to a path and re-renders when anything **at, above or below** that path changes, never for sibling paths. It also keeps its previous result when nothing it reads has changed. `useField('customer.name')` doesn't re-render when `items` change, and `useArray('items')` re-renders only when items are added, removed or moved.
 
-// Trigger validation
-emit.later('validate');
+### Module-level forms and per-component forms
 
-// Listen for validation results (one-time)
-once('validated', (values, errors) => {
-  // Handle result
-});
+`fieldwise()` creates a form you can define once and use from any component:
 
-// Reset form
-emit('reset'); // to initial values
-emit('reset', newValues); // to specific values
+```ts
+export const order = fieldwise(initialValues).schema(orderSchema);
+// in components: order.useField(...), order.useForm(), ...
 ```
 
-### Input Helper
+When each component instance needs its own form, for example an edit dialog per record, use [`useFieldwise`](#usefieldwisefactory-deps).
 
-The `i()` function generates all necessary props for controlled inputs:
-
-```typescript
-<input {...i('email')} />
-
-// Expands to:
-{
-  name: 'email',
-  value: fields.email.value,
-  onChange: (value) => emit('change', 'email', value),
-  error: fields.email.error
-}
-```
-
-## API Reference
+## API reference
 
 ### `fieldwise(initialValues, options?)`
 
-Creates a form builder with the specified initial values.
+Creates a form builder. The builder has the [hooks](#hooks) as properties, plus:
 
-```typescript
-const builder = fieldwise({ name: '', email: '' });
+| Method | |
+|---|---|
+| `.schema(schema)` | Adds a [Standard Schema](https://standardschema.dev) step to the [validation pipeline](#validation). Form values must be acceptable schema input; the schema output becomes the output passed to `submit`. |
+| `.check(fn)` | Adds a whole-form check: `(values, { errors, signal, addError, addIssues }) => void \| Promise<void>`. |
+| `.check(path, fn)` | Adds a field check: `(value, { values, errors, signal, addError, addIssues }) => void \| Promise<void>`. |
+| `.use(plugin)` | Applies a [plugin](#plugins). |
+| `.hooks()` | Returns the hooks without the builder methods, for exporting from a module. |
+
+Options:
+- `isEqual(a, b)`: the comparator for `isDirty`. The default compares arrays, plain objects and `Date`s structurally.
+
+### `fieldwise.defaults({ plugins?, isEqual? })`
+
+Sets plugins and options for every form created afterwards, e.g. debug logging in development:
+
+```ts
+if (import.meta.env.DEV) {
+  fieldwise.defaults({ plugins: [logEvents({ only: ['validate', 'validated'] })] });
+}
 ```
 
-**Options:**
+### Hooks
 
-- `isEqual?: (a: unknown, b: unknown) => boolean` - How a field's value is compared with its snapshot value to compute `isDirty`. Defaults to a structural comparison: primitives compare with `Object.is`, arrays and plain objects compare recursively, and `Date`s compare by time. Other objects (class instances, `Map`, `Set`) are equal only to themselves.
+#### `useField(path)`
 
-```typescript
-const builder = fieldwise(
-  { name: '' },
-  { isEqual: (a, b) => String(a).trim() === String(b).trim() }
-);
+```ts
+const name = order.useField('customer.name');
+
+name.value;       // the value at the path
+name.error;       // string | null: the error at exactly this path
+name.errorsBelow; // errors below this path, by relative path: { '2': 'already taken' }
+name.invalid;     // there is an error at or below this path
+name.isTouched;   // this path or anything below it was changed or touched
+name.isDirty;     // differs from the initial / last reset value
+
+name.setValue('Jane');
+name.setValue((previous) => previous.trim());
+name.touch();
+name.input();     // { name, value, onChange, onBlur, error, errorsBelow }
 ```
 
-### `.use(plugin)`
+`errorsBelow` lets a single controlled component that renders a whole list or record itself mark the entries that are wrong: `<TagsEditor {...tags.input()} />`.
 
-Applies a plugin to the form. Plugins can add validation, logging, or custom behavior.
+#### `useArray(path)`
 
-```typescript
-builder.use(zod(schema)).use(myEventHandler); // Chain multiple plugins
+Only accepts paths whose value is an array.
+
+```tsx
+function Items() {
+  const items = order.useArray('items');
+
+  return (
+    <>
+      {items.items.map((item) => (
+        <ItemRow key={item.key} index={item.index} />
+      ))}
+      <button onClick={() => items.append({ sku: '', qty: 1 })}>Add</button>
+    </>
+  );
+}
 ```
 
-### `.hooks()`
+- `items`: `{ key, index, path }` per item. `key` is stable across moves and removals.
+- `append(...items)`, `prepend(...items)`, `insert(index, ...items)`, `remove(index)`, `move(from, to)`, `swap(a, b)`, `replace(items)`.
+- Re-renders when items are added, removed or moved, not when an item's contents change.
+- Errors and touched state move with their items. See [Arrays](#arrays) for details.
 
-Generates React hooks for the form.
+#### `useForm()`
 
-```typescript
-const { useForm, useSlice } = builder.hooks();
+Re-renders on any change. Returns the form state, the [commands](#commands) and `i(path)`:
+
+```ts
+const {
+  values, errors, formError, isValid, isDirty, isTouched,
+  isValidating, isSubmitting, submitCount,
+  submit, reset, setValue, setErrors, validate, i, ...
+} = order.useForm();
 ```
 
-### `useForm()`
+`i(path)` returns input props for any path without a hook call. Use it for a field that is only shown for some option of a select, which can't have its own conditional `useField`:
 
-Hook that subscribes to all form fields.
-
-**Returns:**
-
-- `fields: FieldSet<T>` - Object containing all fields with `{ value, error, isTouched, isDirty, issues }` (see [Errors Inside Structured Values](#errors-inside-structured-values) for `issues`)
-- `emit: EmitFn` - Function to trigger events
-- `once: OneTimeFn` - Function to listen to events once
-- `submit: SubmitFn` - Wraps a submit handler with validation (see [`submit`](#submitonvalid-oninvalid))
-- `isTouched: boolean` - Whether any field has been modified. Stays `true` once set, until `reset`.
-- `isDirty: boolean` - Whether any field's value differs from the snapshot taken at creation or at the last `reset`. Changing a field and changing it back makes it clean again.
-- `isValidating: boolean` - Whether async validation is currently running
-- `formError: string | null` - The form-level error: a message about the form as a whole rather than one field (see [Form-Level Errors](#form-level-errors))
-- `i: InputHelper` - Function to generate input props
-
-### `useSlice(keys)`
-
-Hook that subscribes to specific form fields.
-
-```typescript
-const { fields, emit, i } = useUserSlice(['email', 'name']);
-// Only re-renders when email or name changes
+```tsx
+{values.kind === 'advanced' && <TextInput {...i('advanced.endpoint')} />}
 ```
 
-Returns the same shape as `useForm()`, with `isTouched` and `isDirty` computed from the subscribed fields only.
+#### `useSlice(paths)`
+
+Subscribes to several paths. Returns `fields` keyed by path, `i(path)` for those paths, and the [commands](#commands):
+
+```ts
+const { fields, i } = order.useSlice(['customer.name', 'items.0.sku']);
+fields['customer.name'].value; // string
+```
+
+#### `scope(path)`
+
+The same hooks for a nested value, with paths relative to it. A component for an `Address` works wherever an `Address` is nested:
+
+```tsx
+function AddressFields({ form }: { form: FormHooks<Address> }) {
+  const city = form.useField('city');
+  // ...
+}
+
+<AddressFields form={order.scope('shipping')} />
+<AddressFields form={order.scope('billing')} />
+```
+
+`useForm()` on a scope returns the state of that part of the form: its values, its errors (relative paths), and its own `isDirty`. Its `reset()` reverts only that part.
 
 ### `useFieldwise(factory, deps?)`
 
-Hook that creates and owns a form instance for the calling component. Use it when one form definition is used for many records, such as an "edit item" form whose initial values come from the item being edited.
+Creates and owns a form per component, for one form definition used for many records. `factory` runs on mount and again when `deps` change (compared with `Object.is`). Plugin cleanups run on unmount.
 
 ```tsx
-function EditItem({ item }: { item: Item }) {
-  const { fields, i, emit, once, isValidating, useSlice } = useFieldwise(
-    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
-    [item.id] // re-create the instance when these change
+function EditItemDialog({ item }: { item: Item }) {
+  const form = useFieldwise(
+    () => fieldwise(toFormValues(item)).schema(itemSchema),
+    [item.id]
   );
+  // form: useForm() state and commands, plus useField, useArray, scope, ...
+  const title = form.useField('title');
   // ...
 }
 ```
 
-- `factory` builds the form with `fieldwise(...)` and any plugins. It runs on mount and again when `deps` change (compared with `Object.is`, like `useMemo`). Without `deps`, the instance lives as long as the component.
-- Unchanged `deps` keep the current values, errors and touched state across re-renders, even if `factory` would now produce different initial values.
-- Subscriptions are released on unmount and when the instance is re-created.
+### Commands
 
-**Returns:** everything `useForm()` returns, plus:
+Available from `useForm()`, `useSlice()`, `useFieldwise()` and plugins. They are stable across renders.
 
-- `useSlice: (keys) => ...` - A `useSlice` hook bound to this instance. Pass it to child components (via props or context) so they subscribe to a subset of fields. Its identity only changes when the instance is re-created.
-
-```tsx
-function EditItem({ item }: { item: Item }) {
-  const { emit, once, useSlice } = useFieldwise(
-    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
-    [item.id]
-  );
-
-  return (
-    <>
-      <ContactFields useSlice={useSlice} />
-      {/* ... */}
-    </>
-  );
-}
-
-function ContactFields({ useSlice }: { useSlice: UseFieldwiseResult<ItemValues>['useSlice'] }) {
-  const { i } = useSlice(['email', 'phone']);
-  return (
-    <>
-      <Input {...i('email')} />
-      <Input {...i('phone')} />
-    </>
-  );
-}
-```
-
-### `submit(onValid, onInvalid?)`
-
-Returned by `useForm()`, `useSlice()` and `useFieldwise()`. Builds a submit handler that:
-
-1. calls `event.preventDefault()` when given an event,
-2. validates the form,
-3. on success, calls `onValid(parsed, values)`,
-4. on failure, emits `errors` (so inputs show them) and calls `onInvalid(errors, values)` if given.
-
-`parsed` is the validators' output: with `zod(schema)`, the schema **output** (coercions, defaults and transforms applied), typed as `z.output<typeof schema>`. Without an output-producing validator, `parsed` is the raw form values.
-
-```tsx
-const { submit } = useForm();
-
-<form onSubmit={submit((parsed, values) => save(parsed))}>…</form>;
-
-// With a failure callback:
-const handleSubmit = submit(
-  async (item) => {
-    await api.saveItem(item);
-  },
-  (errors) => toast.error(`${Object.keys(errors).length} fields need attention`)
-);
-```
-
-The handler returns a promise that resolves after the callback finishes (and rejects if the callback throws), which is handy in tests: `await handleSubmit()`.
-
-### Events
-
-Available events:
-
-- `change` - Field value changed: `emit('change', key, value)`
-- `changeMany` - Multiple fields changed: `emit('changeMany', { field1: value1, field2: value2 })`
-- `touch` - Mark field as touched: `emit('touch', key)`
-- `touchMany` - Mark multiple fields as touched: `emit('touchMany', [key1, key2])`
-- `validate` - Validation requested: `emit('validate')`
-- `validated` - Validation completed: `once('validated', (values, errors, parsed) => {})`. `parsed` is the validators' output when `errors` is `null` (see [Validation Output](#validation-output)), and `undefined` otherwise.
-- `reset` - Form reset: `emit('reset', snapshot?)`. Replaces all values, clears errors and touched state, and makes `snapshot` (or the initial values, when omitted) the new baseline for `isDirty`.
+| Command | |
+|---|---|
+| `getValues()`, `getValue(path)` | Read the current values. |
+| `setValue(path, value)` | Sets a value and clears the errors it invalidates (see [Editing clears errors](#editing-clears-errors)). |
+| `touch(path)` | Marks a path touched (e.g. on blur). |
+| `reset(values?)` | Replaces the values and makes them the new `isDirty` baseline; defaults to the initial values. Clears errors and touched state. |
+| `setError(path, message \| null)` | Sets or clears one error. `''` is the form-level error. |
+| `setErrors(errors)` | Replaces all errors with an errors object or an [issue list](#server-errors). |
+| `validate(path?)` | Runs the [validation pipeline](#validation); resolves to `{ valid: true, output, values }` or `{ valid: false, errors, values }`. |
+| `submit(onValid, onInvalid?)` | Returns an event handler that validates, then calls `onValid(output, values)` or `onInvalid(errors, values)`. `isSubmitting` is true until the callbacks settle; rejections propagate. |
 
 ## Validation
 
-### Zod Schema Validation
+Validation is an **ordered pipeline**. The schemas and checks run one after another, in the order they were added, and each check sees the errors reported before it.
 
-```typescript
-import { zod } from 'fieldwise';
-import { z } from 'zod';
+```ts
+const user = fieldwise(initial)
+  .schema(userSchema) // name: min(1)
 
-const schema = z
-  .object({
-    email: z.email(),
-    password: z.string().min(8, 'Must be at least 8 characters'),
-    confirmPassword: z.string()
+  // A field check: skipped if the schema (or an earlier check) already
+  // reported an error at 'name', so the request is only made for a valid name.
+  .check('name', async (name, { addError, signal }) => {
+    if (await isTaken(name, { signal })) addError('Already taken');
   })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords must match',
-    path: ['confirmPassword']
-  });
-type UserValues = z.infer<typeof schema>;
 
-const emptyUser: UserValues = { email: '', password: '', confirmPassword: '' };
-const { useForm } = fieldwise(emptyUser).use(zod(schema)).hooks();
+  // A whole-form check, with the errors reported so far:
+  .check(async (values, { errors, addError }) => {
+    if (errors.email || errors.name) return;
+    if (await isBlocked(values.email)) addError('email', 'This address is blocked');
+  });
 ```
 
-The validation plugin:
+- **Order is the rule.** Each check waits for the ones before it and receives their errors as `errors`.
+- **Field checks** are skipped when their path already has an error at or below it.
+- **Whole-form checks always run**, even after errors, so every problem shows at once. They can return early by looking at `errors`.
+- **The first error per path wins.** A friendlier check added before the schema overrides the schema's message for that path.
+- **Put slow async checks last.** Errors are applied when the pipeline finishes, so a slow check delays everything after it. Independent requests that should run in parallel can share one check with `Promise.all`.
+- **A new run aborts the previous one.** `signal` lets a check cancel its request. The aborted run's results are discarded, and its promise resolves with the newer run's result.
+- **A check that throws** rejects the run and leaves errors unchanged.
+- Checks receive the raw form values, never the schema output. They report errors with `addError` (paths checked at compile time) rather than returning an object, because TypeScript doesn't check object literals returned from callbacks for unknown keys.
+- `addIssues(issues, at?)` reports issues with runtime paths, e.g. from validating a JSON string field with its own schema: `addIssues(result.error.issues, 'config')`.
 
-- Handles schema refinements with custom paths
-- Reports refinements without a `path` (and other issues not about a single field) as the form-level error, `formError`
-- Returns errors as strings (can be integrated with i18n libraries if needed)
-- Supports `z.coerce` for HTML input type coercion
-- Error format: `{ field: 'error message' }` as `Record<keyof T, string | null>`
-- Produces the schema **output** as `parsed` on success (see below)
-- Reports issues inside array and object field values as `fields.name.issues` (see [Errors Inside Structured Values](#errors-inside-structured-values))
+**The output** passed to `submit` is the output of the last schema, or the raw values when there is no schema.
 
-### Validation Output
+### Validating one path
 
-Form values are what inputs hold (often strings); a schema can turn them into something else with `z.coerce`, `.default()`, `.trim()`, `.transform()` or `.pipe()`. The `zod` plugin checks form values against the schema's **input** type and hands the schema's **output** to `submit` callbacks and `validated` handlers:
+`validate(path)` runs the schemas and whole-form checks, but only the field checks related to `path`, and applies errors only at related paths (at, above and below it). Sibling fields keep their errors. Ancestors are included because editing a path clears the errors above it.
 
-```typescript
-const itemSchema = z.object({
-  name: z.string().trim().min(1),
-  price: z.coerce.number().positive(), // <input type="number"> holds a string
-  tags: z.string().transform((value) => value.split(',')),
-  notes: z.string().optional().default('')
-});
+### Validating while editing
 
-const { useForm } = fieldwise({ name: '', price: '', tags: '' })
-  .use(zod(itemSchema))
-  .hooks();
+```ts
+import { validateOn } from 'fieldwise';
 
-function ItemForm() {
-  const { submit } = useForm();
+fieldwise(initial)
+  .schema(schema)
+  .use(validateOn('change', { afterSubmit: true })); // or 'blur'
+```
 
-  const handleSubmit = submit((item) => {
-    // item: z.output<typeof itemSchema>
-    // { name: 'Lamp', price: 19.5, tags: ['home', 'light'], notes: '' }
-    api.createItem(item);
-  });
+Validates the edited (or blurred) path. With `afterSubmit`, it starts only after the first submit, so errors don't appear before the first attempt.
+
+## Errors
+
+Errors are a plain object keyed by path. `''` is the form itself:
+
+```ts
+const { errors, formError } = order.useForm();
+errors['customer.email']; // string | undefined
+errors['items.2.sku'];
+formError; // errors['']: e.g. a schema .refine() without a path
+```
+
+### Editing clears errors
+
+`setValue(path)` clears:
+- the error at `path`,
+- every error below it (they described the old value),
+- every error above it, up to and including the form-level error (`items.2`, `items`, `''`): an array-level "at least one item" error described the old value too.
+
+Errors at sibling paths stay until the next validation. Forms validated only on submit rely on this: a server error such as "Name already taken" goes away as soon as the name is edited.
+
+### Server errors
+
+`setErrors` replaces all errors; paths it doesn't mention are cleared. It accepts an errors object, whose keys are checked at compile time:
+
+```ts
+setErrors({ 'customer.email': 'Already registered', '': 'Please fix the errors below' });
+```
+
+or a list of issues with array paths from the form root, the shape schema libraries and many APIs use:
+
+```ts
+setErrors([
+  { path: ['tags', 2], message: 'already taken' },
+  { path: ['headers', 'X-Token'], message: 'Invalid token' },
+  { path: [], message: 'Could not save' } // no path, or an empty one: form-level
+]);
+```
+
+An issue list is runtime data and isn't checked. For a path with several messages, the first one wins.
+
+### Errors inside a single value
+
+An issue list can also point inside a value that has no sub-paths of its own, such as a string field holding JSON: `{ path: ['config', 'retries'], message: 'must be a whole number' }`. The error is kept. It shows in `useField('config').errorsBelow` as `{ retries: '…' }`, in the `errors` object, and in `invalid`.
+
+## Dirty state
+
+`isDirty` compares values with a baseline: the initial values, or the values of the last `reset(values)`. After a successful save, `reset(saved)` makes the form clean again:
+
+```tsx
+const { submit, reset, isDirty } = item.useForm();
+
+<form onSubmit={submit(async (output) => reset(await api.save(output)))}>
+  ...
+  <button disabled={!isDirty}>Save</button>
+</form>
+```
+
+The comparison is structural: adding a row and removing it again leaves the form clean, and reordering rows makes it dirty.
+
+## Arrays
+
+- Every array operation counts as an edit of the array: it clears errors at the array path and above it, and the errors of removed items.
+- Errors, touched state and keys of the remaining items move with them.
+- Writing an array directly (`setValue('items', [...])`, `reset`) keeps the key at each index, so rows don't remount and inputs keep focus.
+
+## Reusable components
+
+There are three patterns, depending on what the component needs:
+
+```tsx
+// 1. A component for a sub-object, used wherever that object is nested:
+function AddressFields({ form }: { form: FormHooks<Address> }) { /* form.useField('city') */ }
+<AddressFields form={order.scope('shipping')} />
+
+// 2. A field component that takes a form and a path to a string value:
+function TextField<T>({ form, path }: { form: FormHooks<T>; path: PathOf<T, string> }) {
+  return <TextInput {...form.useField(path).input()} />;
+}
+<TextField form={order} path="customer.name" />
+
+// 3. A component that takes an already-subscribed field:
+function TextInputField({ field }: { field: FieldApi<string, string> }) { /* ... */ }
+<TextInputField field={order.useField('customer.email')} />
+```
+
+Generic helpers over several forms that share fields work too. `useField` and `scope` accept `keyof T`, and the commands that take no path (`submit`, `reset`, `setErrors(list)`, `setError('')`) type-check for a generic `T`:
+
+```ts
+function useEntityForm<T extends { common: Common }>(initial: T, schema: StandardSchemaV1<T>) {
+  const form = useFieldwise(() => fieldwise(initial).schema(schema), []);
+  const common = form.scope('common'); // accepted where a FormHooks<Common> is expected
   // ...
 }
 ```
 
-The same value is the third argument of `validated`:
+## Plugins
 
-```typescript
-once('validated', (values, errors, parsed) => {
-  if (!errors) save(parsed!); // parsed is typed `Output | undefined`
-});
+A plugin is a function that receives the form: the [commands](#commands), `getState()` and `on(event, handler)`. It may return a cleanup function.
+
+```ts
+const persist = (form: FormInstance<OrderValues>) =>
+  form.on('change', () => localStorage.setItem('order', JSON.stringify(form.getValues())));
+
+fieldwise(initial).use(persist);
 ```
 
-> With Zod 3, `z.coerce.number()` declares its input as `number`, so a form value typed `string` doesn't match it. Zod 4 declares coerced input as `unknown`, which accepts any form value.
-
-Custom validators contribute output by wrapping their result with `withOutput(errors, output)`:
-
-```typescript
-import { withOutput } from 'fieldwise';
-
-const normalize = (form) => {
-  form.registerValidator((values) =>
-    withOutput(null, { ...values, email: values.email.toLowerCase() })
-  );
-};
-```
-
-With several validators:
-
-- `parsed` comes from the **last registered** validator that provides output, regardless of whether validators are sync or async or the order they finish in.
-- Validators that return plain errors (or `null`) don't affect `parsed`.
-- Output is ignored when any validator reports errors: `parsed` is then `undefined`.
-- Without any output-producing validator, `parsed` is the raw form values.
-
-### Form-Level Errors
-
-Some errors are about the form as a whole rather than one field: a schema-level `.refine()` without a `path`, or a failed save. They are stored under the `FORM_ERROR` key of an errors object and exposed as `formError` on the hook result:
-
-```tsx
-import { FORM_ERROR } from 'fieldwise';
-
-const schema = z
-  .object({ password: z.string(), confirmPassword: z.string() })
-  .refine((data) => data.password === data.confirmPassword, {
-    message: 'Passwords must match' // no `path`: a form-level error
-  });
-
-function SignUp() {
-  const { i, submit, emit, formError } = useForm();
-
-  const handleSubmit = submit(async (user) => {
-    try {
-      await api.signUp(user);
-    } catch {
-      emit('errors', { [FORM_ERROR]: 'Could not sign up, please try again' });
-    }
-  });
-
-  return (
-    <form onSubmit={handleSubmit}>
-      {formError && <p role="alert">{formError}</p>}
-      <Input {...i('password')} type="password" />
-      <Input {...i('confirmPassword')} type="password" />
-    </form>
-  );
-}
-```
-
-- A form-level error makes validation fail, like a field error. `validated` receives a non-null errors object even if no field has an error, so check `if (errors)` rather than `Object.keys(errors).length`.
-- `formError` clears when any field changes and on `reset`. Applying errors without `FORM_ERROR` clears it too.
-- To show a refinement's message on a field instead, give it a `path` (e.g. `path: ['confirmPassword']`).
-
-### Errors Inside Structured Values
-
-A field can hold a structured value, such as a `string[]` edited by a list input or a `Record<string, string>` edited by a key/value input. A field gets one `error` string, so it can't say *which* entry is invalid. That detail is available in `fields.name.issues`: the validation issues inside the value, with paths relative to the field.
-
-```typescript
-const schema = z.object({
-  tags: z.array(z.string().min(1, 'Tag must not be empty')),
-  headers: z.record(z.string(), z.string().min(1, 'Value is required'))
-});
-
-// After validating { tags: ['a', 'b', ''], headers: { 'X-Token': '' } }:
-fields.tags.error;    // 'Tag must not be empty' (as before)
-fields.tags.issues;   // [{ path: [2], message: 'Tag must not be empty' }]
-fields.headers.issues; // [{ path: ['X-Token'], message: 'Value is required' }]
-```
-
-A list input can then highlight the offending entries:
-
-```tsx
-function TagsInput({ value, onChange, error, issues }: TagsInputProps) {
-  const errorAt = (index: number) =>
-    issues.find((issue) => issue.path[0] === index)?.message;
-
-  return (
-    <div>
-      {value.map((tag, index) => (
-        <input
-          key={index}
-          value={tag}
-          aria-invalid={!!errorAt(index)}
-          title={errorAt(index)}
-          onChange={(e) =>
-            onChange(value.map((t, i) => (i === index ? e.target.value : t)))
-          }
-        />
-      ))}
-      {error && <span className="error">{error}</span>}
-    </div>
-  );
-}
-
-<TagsInput {...i('tags')} issues={fields.tags.issues} />;
-```
-
-- `issues` only lists issues *inside* the value (non-empty paths). Errors on the field as a whole are in `error`, unchanged, and fields with flat values always have `issues: []`.
-- Issues are applied together with the errors, either by `submit` or by `emit('errors', errors)` with the object your `validated` handler received. If you emit a copy or your own errors object, fields get no issues.
-- Changing a field clears its `issues`, as it does its `error`. `reset` clears them too.
-
-Custom validators report nested issues with `withIssues(errors, issues)`. A field's issues apply only if that field also has an error:
-
-```typescript
-import { withIssues } from 'fieldwise';
-
-form.registerValidator((values) => {
-  const index = values.tags.findIndex((tag) => tag.length > 20);
-  if (index < 0) return null;
-  return withIssues(
-    { tags: 'Tags are limited to 20 characters' },
-    { tags: [{ path: [index], message: 'Too long' }] }
-  );
-});
-```
-
-Issues from several validators are concatenated in registration order.
-
-### Custom Validation Plugin
-
-Create custom validators using `registerValidator`:
-
-```typescript
-const customValidation = (form) => {
-  form.registerValidator(async (values, syncErrors) => {
-    // syncErrors contains results from sync validators that ran before this
-    // Use it to skip expensive async operations
-    if (syncErrors && Object.keys(syncErrors).length > 0) {
-      return null; // Skip if there are already errors
-    }
-
-    // Your async validation logic
-    const errors = await validateAsync(values);
-    return errors;
-  });
-};
-
-fieldwise(initialValues).use(customValidation).hooks();
-```
-
-### Multiple Validators
-
-Fieldwise supports multiple validators that run in sequence:
-
-```typescript
-const syncValidator = (form) => {
-  form.registerValidator((values) => {
-    // Sync validation (runs first)
-    if (!values.email) return { email: 'Required' };
-    return null;
-  });
-};
-
-const asyncValidator = (form) => {
-  form.registerValidator(async (values) => {
-    // Async validation (only runs if sync validation passes)
-    const available = await checkEmailAvailability(values.email);
-    return available ? null : { email: 'Email already taken' };
-  });
-};
-
-fieldwise(initialValues)
-  .use(zod(schema)) // Validator 1: Zod schema (sync)
-  .use(syncValidator) // Validator 2: Custom sync
-  .use(asyncValidator) // Validator 3: Async (skipped if errors exist)
-  .hooks();
-```
-
-**Validation flow:**
-
-1. Validators are partitioned by arity (`validator.length < 2` = pure, `>= 2` = error-dependent)
-2. All pure validators are called and results collected (mix of sync/async)
-3. Sync errors from pure validators are merged
-4. All error-dependent validators are called with merged errors
-5. All async results (from both groups) are awaited in parallel
-6. All results are merged and emitted via `validated` event
-
-## Advanced Usage
-
-### Conditional Fields
-
-```typescript
-function RegistrationForm() {
-  const { fields, emit, i } = useForm();
-
-  // Show/hide based on field value
-  return (
-    <form>
-      <Select {...i('accountType')}>
-        <option value="personal">Personal</option>
-        <option value="business">Business</option>
-      </select>
-
-      {fields.accountType.value === 'business' && (
-        <Input {...i('companyName')} placeholder="Company Name" />
-      )}
-    </form>
-  );
-}
-```
-
-### Save Only When Changed
-
-`isDirty` compares current values with the snapshot taken at creation or at the last `reset`. Unlike `isTouched`, it becomes `false` again when the user changes a field back. Use it to enable "Save" only when there is something to save, to warn about unsaved changes, or to mark modified fields:
-
-```tsx
-function EditItem({ item }: { item: Item }) {
-  const { fields, i, emit, submit, isDirty } = useFieldwise(
-    () => fieldwise(toFormValues(item)).use(zod(itemSchema)),
-    [item.id]
-  );
-
-  const handleSubmit = submit(async (parsed) => {
-    const saved = await api.updateItem(item.id, parsed);
-    // Make the saved values the new baseline, so isDirty is false again.
-    emit('reset', toFormValues(saved));
-  });
-
-  return (
-    <form onSubmit={handleSubmit}>
-      <Input {...i('name')} placeholder="Name" />
-      {fields.name.isDirty && <small>Modified</small>}
-      <button type="submit" disabled={!isDirty}>Save</button>
-    </form>
-  );
-}
-```
-
-Fields compare structurally by default, so a field holding `string[]` or a plain object is clean whenever its contents match the snapshot, even if it is a new array or object. Pass `isEqual` to `fieldwise()` to compare differently.
-
-Values are compared, not mutated: update array and object fields immutably (`emit('change', 'tags', [...tags, tag])`), as with any change.
-
-### Debug Mode
-
-Enable debug logging by setting `Form.debugMode`:
-
-```typescript
-import { Form } from 'fieldwise';
-
-// Log all events
-Form.debugMode = true;
-
-// Log only specific events
-Form.debugMode = { only: ['reset', 'validate', 'validated'] };
-```
-
-Debug plugin is attached automatically when debug mode is enabled.
-
-### Material-UI Integration
-
-**Note**: Material-UI inputs require custom wrappers since their API slightly
-differs from fieldwise input interface. You'll need to create wrapper components
-that adapt the `i()` helper props to Material-UI's expected props.
-
-```typescript
-import TextField from '@mui/material/TextField';
-
-const TextFieldWrapper = ({ name, value, onChange, error }) => (
-  <TextField
-    name={name}
-    value={value}
-    onChange={(e) => onChange(e.target.value)}
-    label={name}
-    helperText={error}
-    error={!!error}
-  />
-);
-
-function MyForm() {
-  const { i } = useMyForm();
-
-  return <TextFieldWrapper {...i('email')} />;
-}
-```
-
-## Performance Optimization
-
-### Prevent Unnecessary Re-renders
-
-```typescript
-// ❌ Bad: Re-renders on ANY field change
-const { fields } = useUserForm();
-
-// ✅ Good: Only re-renders when email or password changes
-const { fields } = useUserSlice(['email', 'password']);
-```
-
-### Synchronous Updates
-
-Fieldwise updates React state synchronously when field values change. This ensures controlled inputs maintain cursor position during editing:
-
-```typescript
-emit('change', 'name', 'John');
-emit('change', 'email', 'john@example.com');
-// Each update triggers its own re-render for proper input control
-```
-
-### Validation Deferral
-
-Use `emit.later()` to defer validation to the next event loop:
-
-```typescript
-const handleSubmit = () => {
-  emit.later('validate'); // Defers to next event loop
-
-  once('validated', (values, errors) => {
-    // Validation completes after current execution context
-  });
-};
-```
-
-### isValidating State
-
-The `isValidating` flag helps provide feedback during async validation:
-
-```typescript
-const { isValidating, emit, once, i } = useForm();
-
-const handleSubmit = () => {
-  emit.later('validate');
-  once('validated', (values, errors) => {
-    if (!errors) submitForm(values);
-  });
-};
-
-return (
-  <form>
-    <Input {...i('email')} />
-    <button disabled={isValidating}>
-      {isValidating ? 'Validating...' : 'Submit'}
-    </button>
-  </form>
-);
-```
-
-## TypeScript Support
-
-Fieldwise is written in TypeScript and provides full type inference:
-
-```typescript
-type User = {
-  name: string;
-  email: string;
-  age: number;
-};
-
-const { useForm } = fieldwise<User>({
-  name: '',
-  email: '',
-  age: 0
-}).hooks();
-
-const { fields, emit, i } = useForm();
-
-// ✅ Type-safe
-emit('change', 'name', 'John');
-fields.name.value; // string
-
-// ❌ Type errors
-emit('change', 'invalid', 'value'); // Error: 'invalid' is not a valid key
-emit('change', 'age', 'not a number'); // Error: expected number
-```
-
-## Migration Guide
-
-### From Formik
-
-```typescript
-// Formik
-const formik = useFormik({
-  initialValues: { email: '' },
-  validationSchema: schema,
-  onSubmit: (values) => { ... }
-});
-
-// Fieldwise
-const { fields, emit, once, i } = useForm();
-const handleSubmit = () => {
-  emit.later('validate');
-  once('validated', (values, errors) => {
-    if (!errors) onSubmit(values);
-  });
-};
-```
-
-### From React Hook Form
-
-```typescript
-// React Hook Form
-const {
-  register,
-  handleSubmit,
-  formState: { errors }
-} = useForm();
-
-// Fieldwise
-const { i, emit, once, fields } = useForm();
-// Errors available at fields.fieldName.error
-```
-
-## Limitations & Design Decisions
-
-### Multiple Forms
-
-Each `fieldwise()` call creates hooks for a single form instance. To use multiple forms on the same page, create separate hook sets:
-
-```typescript
-// Separate forms with different hook names
-const { useForm: useUserForm } = fieldwise(userDefaults).hooks();
-const { useForm: useCheckoutForm } = fieldwise(checkoutDefaults).hooks();
-
-function MyComponent() {
-  const userForm = useUserForm();
-  const checkoutForm = useCheckoutForm();
-  // Each form operates independently
-}
-```
-
-This is intentional - it provides clear separation and follows patterns from other form libraries (React Hook Form, Formik).
-
-### Module-Level Hooks vs Per-Component Instances
-
-`fieldwise(...).hooks()` creates **one** form instance at module scope, shared by every component that calls its `useForm` / `useSlice`. [`useFieldwise`](#usefieldwisefactory-deps) creates one instance **per component**.
-
-| Use module-level `.hooks()` when... | Use `useFieldwise` when... |
-| --- | --- |
-| The app shows one instance of the form at a time (sign-up, checkout, settings) | One form definition is used for many records (edit item A, then item B) |
-| Initial values are known at import time | Initial values are only known on mount, e.g. from an API response |
-| Distant components should share the form without passing anything down | Several instances can be mounted at once (side-by-side editors, list rows) |
-| Form state should survive the component unmounting | Each mount should start fresh, with no leftover values or errors |
-
-With `.hooks()`, editing different records requires `emit('reset', values)` whenever the record changes, and two editors mounted at once would edit the same values. `useFieldwise` avoids both: key the instance on the record (`[item.id]`) and each mount gets its own values, errors and validation.
-
-### Nested Data Structures
-
-**Current Limitation:** Fieldwise currently supports flat form structures only. Nested objects are not supported:
-
-```typescript
-// ❌ Not currently supported
-const form = fieldwise({
-  user: {
-    name: '',
-    address: {
-      street: '',
-      city: ''
-    }
-  }
-});
-
-// ✅ Current workaround - flatten the structure
-const form = fieldwise({
-  userName: '',
-  userAddressStreet: '',
-  userAddressCity: ''
-});
-```
-
-Fields can still *hold* structured values (arrays, records), and validation issues inside them are reported per entry. See [Errors Inside Structured Values](#errors-inside-structured-values).
-
-**Roadmap:** Support for nested data structures is planned for a future release. This will include:
-
-- Dot notation for nested field paths (`user.address.street`)
-- Type-safe nested field subscriptions
-- Validation path mapping for nested schemas
-- Nested field grouping in `useSlice()`
-
-For now, if you need complex nested structures, consider:
-
-1. Flattening your form data
-2. Using separate forms for nested sections
-3. Transforming data shape on submit
-
-## Plugin Development
-
-Create custom plugins to extend Fieldwise:
-
-```typescript
-const myPlugin = (form) => {
-  // Listen to events
-  form.on('change', (key, value) => {
-    console.log(`${key} changed to ${value}`);
-  });
-
-  // Add custom validation
-  form.registerValidator((values) => {
-    // Custom validation logic
-    return null; // or errors object
-  });
-};
-
-fieldwise(initialValues).use(myPlugin).hooks();
-```
+Events: `change` (`{ path, value, previous }`), `touch` (`{ path }`), `reset` (`{ values }`), `validate` (`{ values }`), `validated` (the validation result), `submit` (`{ values }`).
+
+Built-in plugins:
+- `logEvents({ only? })`: logs events to the console as `[fieldwise] <event>: <payload>`.
+- `validateOn(trigger, { afterSubmit? })`: see [Validating while editing](#validating-while-editing).
+
+## TypeScript
+
+- **TypeScript 5.0 or later.**
+- **Interfaces work as the values type.**
+- **Paths stop at 8 segments** (`items.0.name` is 3). This bounds self-referencing types such as trees. Prefer typing deep recursive parts as `unknown` or a single value.
+- **Paths come from the form values type, not the schema.** When validating with a schema, type the values as the schema input (`fieldwise<z.input<typeof schema>>(...)`), so that optional fields missing from the initial values still have paths.
+- **Compile time** stays low for realistic forms: about 0.3s for ~540 paths and 200 hook calls, 1.6s for ~3,200 paths and 400 hook calls.
+- **zod's `z.coerce.number()`** has input type `unknown` in zod 4 and `number` in zod 3, which decides what values the form accepts for that field.
+
+## Migrating from 1.x
+
+| 1.x | 2.0 |
+|---|---|
+| `fieldwise(values).use(zod(schema))` | `fieldwise(values).schema(schema)` |
+| `form.registerValidator((values) => errors)` in a plugin | `.check((values, { addError }) => ...)` |
+| Error-dependent validators (`(values, syncErrors) => ...`) | Checks added after the schema: `.check('name', fn)` (skipped if `name` already has an error), or `.check((values, { errors }) => ...)` |
+| `useSlice(['name', 'email'])` | `useSlice(['name', 'email'])` (paths) or `useField('name')` |
+| `fields.name.value / error / isTouched / isDirty` | The same, from `useField`, `useSlice` or `useForm().values` |
+| `fields.tags.issues`, `withIssues` | `useField('tags').errorsBelow`, or errors at nested paths (`errors['tags.2']`) |
+| `i('email')` | `i('email')` from `useForm()` / `useSlice()`, or `useField('email').input()` |
+| `emit('change', 'name', value)` | `setValue('name', value)` |
+| `emit('changeMany', values)` | `setValue` per path, or `reset(values)` |
+| `emit('touch', 'name')` | `touch('name')` |
+| `emit('reset', values?)` | `reset(values?)` |
+| `emit('validate')` + `once('validated', ...)` | `await validate()` |
+| `emit('errors', errors)` | `setErrors(errors)` |
+| `FORM_ERROR` key, `setFormError` | `''` path (`ROOT`): `setError('', message)`, `formError` |
+| `withOutput` | Removed: output comes from the schema |
+| `submit(onValid, onInvalid)` | Unchanged |
+| `useFieldwise(factory, deps)` | Unchanged, returns hooks for child components too |
+| `Form.debugMode = { only: [...] }` | `fieldwise.defaults({ plugins: [logEvents({ only: [...] })] })` |
+| Editing a field clears its error | Unchanged, extended to nested paths |
+| `zod` peer dependency | Any Standard Schema library; no peer dependency besides React |
+
+The design and its discussion are in [discussion #19](https://github.com/akuzko/fieldwise/discussions/19).
 
 ## Contributing
 
-Contributions are welcome! Please follow these guidelines:
+Contributions are welcome. Please:
 
-- Maintain zero React state in Form class
-- Keep plugins composable and single-responsibility
-- Add tests for new features
-- Document all public API changes
+- keep the core (`src/core`) free of React,
+- add tests for new behaviour, and type tests (`src/test/types`) for new types,
+- run `npm test` and `npm run typecheck`,
+- document public API changes here and in the CHANGELOG.
 
 ## License
 
