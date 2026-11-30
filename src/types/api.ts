@@ -180,9 +180,13 @@ export type ArrayItem<P extends string> = {
 type ElementOf<A> = NonNullable<A> extends readonly (infer E)[] ? E : never;
 
 /**
- * Every operation counts as an edit of the array path: it clears errors as
- * `setValue` on the array would. Errors, touched state and keys of the
- * remaining items move with them.
+ * Every operation counts as an edit of the array path: it clears the errors
+ * at the array path and above it (an array-level "at least one" or
+ * "duplicate" error described the old list), and the errors of removed items.
+ * Errors, touched state and keys of the remaining items move with them.
+ *
+ * Writing the array directly (`setValue`, `reset`) keeps the key at each
+ * index, so rows don't remount.
  */
 export type ArrayApi<P extends string, E> = {
   readonly items: readonly ArrayItem<P>[];

@@ -11,6 +11,7 @@ import {
   isBelow,
   isRelated,
   issuePath,
+  joinPath,
   relativePath,
   setIn
 } from './path.js';
@@ -57,6 +58,9 @@ export class FormStore<T> {
   private baseline: T;
   private errors = new Map<string, string>();
   private touched = new Set<string>();
+  /** Stable React keys of array items, by array path. Created lazily. */
+  private arrayKeys = new Map<string, readonly string[]>();
+  private nextKey = 0;
   private readonly isEqual: IsEqualFn;
 
   private isValidating = false;
@@ -141,6 +145,27 @@ export class FormStore<T> {
       if (isAtOrBelow(touchedPath, path)) return true;
     }
     return false;
+  }
+
+  /**
+   * Stable keys for the items of the array at `path`, one per item. The same
+   * array object until the keys change. Array operations move keys with their
+   * items; any other write keeps the key at each index, adding keys for new
+   * items and dropping keys of removed ones.
+   */
+  getArrayKeys(path: string): readonly string[] {
+    const value = this.getValue(path);
+    const length = Array.isArray(value) ? value.length : 0;
+    const keys = this.arrayKeys.get(path) ?? [];
+    if (keys.length === length && this.arrayKeys.has(path)) return keys;
+    const next = keys.slice(0, length);
+    while (next.length < length) next.push(this.createKey());
+    this.arrayKeys.set(path, next);
+    return next;
+  }
+
+  private createKey(): string {
+    return `k${this.nextKey++}`;
   }
 
   /* ---------------------------------------------------------------------- */
@@ -243,6 +268,54 @@ export class FormStore<T> {
     return cleared;
   }
 
+  /**
+   * Rearranges the array at `path`. `order` lists, for each item of the new
+   * array, the index it had before, or `null` for a new item (taken from
+   * `added`, in order).
+   *
+   * Counts as an edit of the array: clears errors at the array path and
+   * above it, and the errors of removed items. Errors, touched state and keys
+   * of the remaining items move with them.
+   */
+  rearrange(path: string, order: readonly (number | null)[], added: readonly unknown[] = []): void {
+    const previous = this.getValue(path);
+    const before = Array.isArray(previous) ? previous : [];
+    const oldKeys = this.getArrayKeys(path);
+
+    const newIndexOf = new Map<number, number>();
+    const fresh = [...added];
+    const next = order.map((oldIndex, newIndex) => {
+      if (oldIndex === null) return fresh.shift();
+      newIndexOf.set(oldIndex, newIndex);
+      return before[oldIndex];
+    });
+    const keys = order.map((oldIndex) =>
+      oldIndex === null ? this.createKey() : oldKeys[oldIndex]
+    );
+
+    this.values = setIn(this.values, path, next);
+    this.arrayKeys.set(path, keys);
+
+    const remap = (itemPath: string): string | null => {
+      const [index, ...rest] = relativePath(itemPath, path).split('.');
+      const newIndex = newIndexOf.get(Number(index));
+      return newIndex === undefined ? null : joinPath(path, String(newIndex), ...rest);
+    };
+    const cleared: string[] = [];
+    this.errors = remapEntries(this.errors, path, remap, cleared);
+    this.touched = new Set(
+      remapEntries(new Map([...this.touched].map((t) => [t, t])), path, remap).keys()
+    );
+    this.arrayKeys = remapEntries(this.arrayKeys, path, remap);
+    for (const ancestor of [path, ...ancestors(path)]) {
+      if (this.errors.delete(ancestor)) cleared.push(ancestor);
+    }
+    this.touched.add(path);
+
+    this.notify([path, ...cleared]);
+    this.emit('change', { path, value: next, previous });
+  }
+
   touch(path: string): void {
     if (!this.touched.has(path)) {
       this.touched.add(path);
@@ -260,6 +333,7 @@ export class FormStore<T> {
     this.baseline = values;
     this.errors.clear();
     this.touched.clear();
+    // Keys stay by index (see getArrayKeys), so rows don't remount on reset.
     this.notify(['']);
     this.emit('reset', { values });
   }
@@ -339,4 +413,28 @@ export function toErrorMap(
     }
   }
   return map;
+}
+
+/**
+ * Copies `entries`, moving the ones strictly below `base` to the path `remap`
+ * returns, or dropping them (and listing them in `dropped`) when it returns
+ * `null`. Entries elsewhere are kept.
+ */
+function remapEntries<V>(
+  entries: Map<string, V>,
+  base: string,
+  remap: (path: string) => string | null,
+  dropped: string[] = []
+): Map<string, V> {
+  const result = new Map<string, V>();
+  for (const [path, value] of entries) {
+    if (!isBelow(path, base)) {
+      result.set(path, value);
+      continue;
+    }
+    const next = remap(path);
+    if (next === null) dropped.push(path);
+    else result.set(next, value);
+  }
+  return result;
 }
