@@ -7,6 +7,7 @@ import {
   type Errors,
   type FieldApi,
   type FormHooks,
+  type FormInstance,
   type PathOf,
   type ValidationResult
 } from '../api';
@@ -132,7 +133,7 @@ function Summary() {
 type Address = { street: string; city: string };
 
 // 1. Scope: a component for an Address, used wherever one is nested.
-function AddressFields({ form }: { form: FormHooks<Address, unknown> }) {
+function AddressFields({ form }: { form: FormHooks<Address> }) {
   const city = form.useField('city');
   expectTypeOf(city.value).toEqualTypeOf<string>();
 }
@@ -246,6 +247,14 @@ order.use((form) => {
     >();
   });
 });
+
+// A plugin typed without the output type works with any output.
+const persist = (form: FormInstance<OrderValues>) =>
+  form.on('change', () => JSON.stringify(form.getValues()));
+order.use(persist);
+fieldwise(initial).use(persist);
+// @ts-expect-error a plugin for other values
+order.use((_form: FormInstance<{ other: string }>) => {});
 
 function Dialog({ id }: { id: number }) {
   const form = useFieldwise(

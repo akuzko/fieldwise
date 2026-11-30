@@ -154,7 +154,7 @@ export type FormEvents<T, O> = {
 };
 
 /** What a plugin receives: the full API plus event subscriptions. */
-export type FormInstance<T, O> = FormApi<T, O> & {
+export type FormInstance<T, O = unknown> = FormApi<T, O> & {
   on<E extends keyof FormEvents<T, O>>(
     event: E,
     handler: (payload: FormEvents<T, O>[E]) => void
@@ -178,7 +178,7 @@ type SliceFields<T, P extends readonly string[]> = {
  * Hooks bound to a value of type `T`: the whole form, or a part of it (see
  * `scope`). Each hook subscribes only to what it reads.
  */
-export type FormHooks<T, O> = {
+export type FormHooks<T, O = unknown> = {
   /** Re-renders on any change. */
   useForm(): FormState<T> & FormApi<T, O>;
   /** Re-renders when this path, or anything below it, changes. */
