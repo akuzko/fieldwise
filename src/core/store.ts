@@ -354,23 +354,27 @@ export class FormStore<T> {
    * one wins.
    */
   setErrors(errors: ErrorRecord | readonly Issue[]): void {
-    this.replaceErrors(toErrorMap(errors), '');
+    this.replaceErrors(toErrorMap(errors));
   }
 
   /**
-   * Replaces the errors at or below `scope` with `next` (entries outside the
-   * scope are ignored). Used by validation of a single path.
+   * Replaces the errors at the paths `inScope` accepts (all paths by default)
+   * with the entries of `next`; entries outside the scope are ignored. Used
+   * by validation of a single path.
    */
-  replaceErrors(next: Map<string, string>, scope: string): void {
+  replaceErrors(
+    next: Map<string, string>,
+    inScope: (path: string) => boolean = () => true
+  ): void {
     const changed = new Set<string>();
     for (const [path, message] of this.errors) {
-      if (isAtOrBelow(path, scope) && next.get(path) !== message) {
+      if (inScope(path) && next.get(path) !== message) {
         this.errors.delete(path);
         changed.add(path);
       }
     }
     for (const [path, message] of next) {
-      if (!isAtOrBelow(path, scope) || this.errors.get(path) === message) {
+      if (!inScope(path) || this.errors.get(path) === message) {
         continue;
       }
       this.errors.set(path, message);

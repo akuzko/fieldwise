@@ -62,7 +62,8 @@
     "react-dom": "^19.0.0",
     "typescript": "^5.0.0",
     "vitest": "^4.0.16",
-    "zod": "^4.3.5"
+    "zod": "^4.3.5",
+    "zod3": "npm:zod@^3.25.76"
   },
   "type": "module"
 }

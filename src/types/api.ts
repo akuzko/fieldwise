@@ -267,12 +267,15 @@ export type FormApi<T, O> = {
    * - For a path with several errors, the first one in that order wins (add a
    *   friendlier check before the schema to override its message).
    * - Starting a new run aborts the previous one (`context.signal`); its
-   *   results are discarded.
+   *   results are discarded and its promise resolves with the newer run's
+   *   result.
    * - If a check throws, the run rejects and errors are left unchanged.
    *
-   * With `path`, the schema and whole-form checks still run, but only field
-   * checks for that path, and only errors at or below `path` are updated
-   * (used by `validateOn`).
+   * With `path`, the schema and whole-form checks still run, but only the
+   * field checks related to `path` (at, above or below it), and only errors
+   * at related paths are updated: sibling fields keep theirs (used by
+   * `validateOn`). Ancestors are included because editing a path clears the
+   * errors above it, e.g. an array-level "duplicate entries" error.
    */
   validate(path?: Path<T>): Promise<ValidationResult<T, O>>;
   submit: SubmitHandler<T, O>;
