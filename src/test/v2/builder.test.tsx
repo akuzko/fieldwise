@@ -9,7 +9,7 @@ import {
   validateOn,
   ROOT,
   type FormInstance
-} from '../../next.js';
+} from '../../index.js';
 
 const userSchema = z.object({
   name: z.string().trim().min(1, 'Name is required'),

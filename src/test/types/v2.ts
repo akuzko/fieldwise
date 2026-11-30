@@ -1,2 +1,2 @@
 /** The v2 entry point as seen by the type tests. */
-export * from '../../next.js';
+export * from '../../index.js';
