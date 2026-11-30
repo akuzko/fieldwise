@@ -1,9 +1,10 @@
 // Generates synthetic forms to measure the type-checking cost of path types.
-// Usage: node generate.mjs <sections> <fieldsPerSection> <usages> > out.ts
+// Usage: node scripts/perf/generate.mjs <sections> <fieldsPerSection> <usages> > scripts/perf/generated/current.ts
+//        npx tsc -p scripts/perf --extendedDiagnostics
 const [sections = 10, fields = 10, usages = 100] = process.argv.slice(2).map(Number);
 const only = process.env.KIND === undefined ? null : Number(process.env.KIND);
 
-const lines = [`import { fieldwise } from '../../api';`, ``, `type Values = {`];
+const lines = [`import { fieldwise } from '../../../src/test/types/v2';`, ``, `type Values = {`];
 for (let s = 0; s < sections; s++) {
   lines.push(`  section${s}: {`);
   for (let f = 0; f < fields; f++) lines.push(`    field${f}: ${f % 3 ? 'string' : 'number'};`);

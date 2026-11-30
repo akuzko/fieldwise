@@ -34,7 +34,7 @@
     "docs:preview": "cd docs && npm run preview",
     "docs:deploy": "npm run build && cd docs && npm install && npm run build",
     "prepublishOnly": "npm run build",
-    "typecheck:v2": "tsc -p prototype/v2"
+    "typecheck": "tsc -p tsconfig.typecheck.json"
   },
   "keywords": [
     "react",

@@ -1,26 +1,15 @@
-# v2 type prototype
+# v2 type prototype (archived)
 
-A type-only sketch of the fieldwise v2 API proposed in
-[discussion #19](https://github.com/akuzko/fieldwise/discussions/19). Nothing
-here runs: the functions are `declare`d. The goal is to check that TypeScript
-can express the API before it is implemented.
+The findings of the type-only prototype that preceded the v2 implementation
+(PR #18). Its files now live in the source tree:
 
-```sh
-npm run typecheck:v2   # tsc -p prototype/v2
-```
-
-| File | Contents |
+| Prototype file | Now |
 |---|---|
-| `paths.ts` | `Path<T>`, `PathValue<T, P>`, `ArrayPath<T>`, `PathOf<T, V>` |
-| `standardSchema.ts` | The Standard Schema v1 interface, copied per the spec |
-| `api.ts` | The declared public API: builder, hooks, field/array/form APIs, errors, validators, plugins |
-| `test/paths.test-d.ts` | Path type tests |
-| `test/api.test-d.ts` | API tests against real zod 4 schemas |
-| `test/consumers.test-d.ts` | Requirements raised by consumers in #19 |
-| `perf/generate.mjs` | Generator for synthetic forms used to measure compile time |
-
-The `.test-d.ts` files contain `expectTypeOf` assertions and `@ts-expect-error`
-lines; they are type-checked only and are not picked up by `vitest run`.
+| `paths.ts` | `src/types/paths.ts` |
+| `standardSchema.ts` | `src/types/standardSchema.ts` |
+| `api.ts` | `src/types/api.ts` |
+| `test/*.test-d.ts` | `src/test/types/*.test-d.ts` (run by `npm run typecheck`) |
+| `perf/generate.mjs` | `scripts/perf/generate.mjs` |
 
 ## What the API looks like
 

@@ -12,7 +12,7 @@ import {
   type FormInstance,
   type Issue,
   type StandardSchemaV1
-} from '../api';
+} from './v2';
 
 type Settings = {
   name: string;

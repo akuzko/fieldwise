@@ -1,0 +1,1 @@
+{ "extends": "../../tsconfig.typecheck.json", "compilerOptions": { "rootDir": "../.." }, "include": ["generated/current.ts"] }

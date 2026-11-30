@@ -1,9 +1,6 @@
 /**
- * Proposed v2 public API, declared without an implementation so that the
- * types can be checked and discussed before any runtime code is written.
- *
- * Behaviour that types can't express is specified in the doc comments here and
- * summarised in README.md ("Behaviour").
+ * Public types of the v2 API. Behaviour that types can't express is specified
+ * in the doc comments here.
  */
 import type { ArrayPath, Path, PathValue } from './paths';
 import type { StandardSchemaV1 } from './standardSchema';
@@ -21,7 +18,6 @@ export type { StandardSchemaV1 } from './standardSchema';
  * an empty path (`path: []`) lands here.
  */
 export type RootPath = '';
-export declare const ROOT: RootPath;
 
 /**
  * Errors keyed by path, as written by the app. Keys are checked against the
@@ -305,21 +301,10 @@ export type FormInstance<T, O = unknown> = FormApi<T, O> & {
 /** A plugin may return a cleanup function. */
 export type Plugin<T, O = T> = (form: FormInstance<T, O>) => void | (() => void);
 
-/** Logs form events to the console. */
-export declare function logEvents(options?: {
-  only?: readonly FormEventName[];
-}): Plugin<any, any>;
+export type LogEventsOptions = { only?: readonly FormEventName[] };
 
-/**
- * Validates while the user edits: `validate(path)` for the changed or blurred
- * path, so field checks for other paths (e.g. a uniqueness request) don't
- * run. With `afterSubmit`, only once the form has been submitted, so errors
- * don't appear before the first attempt.
- */
-export declare function validateOn(
-  trigger: 'change' | 'blur',
-  options?: { afterSubmit?: boolean }
-): Plugin<any, any>;
+export type ValidateOnTrigger = 'change' | 'blur';
+export type ValidateOnOptions = { afterSubmit?: boolean };
 
 /* -------------------------------------------------------------------------- */
 /* Hooks                                                                      */
@@ -411,7 +396,7 @@ export type FieldwiseDefaults = FieldwiseOptions & {
   plugins?: readonly Plugin<any, any>[];
 };
 
-export declare const fieldwise: {
+export type Fieldwise = {
   <T extends object>(initialValues: T, options?: FieldwiseOptions): FormBuilder<
     T,
     T
@@ -420,8 +405,6 @@ export declare const fieldwise: {
   defaults(defaults: FieldwiseDefaults): void;
 };
 
-/** A form owned by a component; re-created when `deps` change. */
-export declare function useFieldwise<T, O>(
-  factory: () => FormBuilder<T, O>,
-  deps?: readonly unknown[]
-): FormHooks<T, O> & FormState<T> & FormApi<T, O> & { i: InputHelper<T> };
+export type UseFieldwiseResult<T, O> = FormHooks<T, O> &
+  FormState<T> &
+  FormApi<T, O> & { i: InputHelper<T> };

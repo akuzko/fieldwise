@@ -11,7 +11,7 @@ import {
   type FormInstance,
   type PathOf,
   type ValidationResult
-} from '../api';
+} from './v2';
 
 /* -------------------------------------------------------------------------- */
 /* A nested form validated by a schema                                        */
