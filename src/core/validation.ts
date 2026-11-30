@@ -38,10 +38,18 @@ export type RunResult<T> =
   | { readonly valid: true; readonly values: T; readonly output: unknown }
   | { readonly valid: false; readonly values: T; readonly errors: ErrorRecord };
 
+/** The paths a run covers; `null` is the whole form. */
+type Scope = readonly string[] | null;
+
+const inScope = (scope: Scope, path: string) =>
+  scope === null || scope.some((scopePath) => isRelated(path, scopePath));
+
 export class Validation<T> {
   private steps: Step<T>[] = [];
   private controller: AbortController | null = null;
   private latest: Promise<RunResult<T>> | null = null;
+  /** The scope of the run in progress, if any. */
+  private pending: Scope | undefined = undefined;
 
   constructor(private store: FormStore<T>) {}
 
@@ -60,22 +68,30 @@ export class Validation<T> {
    * and only errors at related paths are applied: sibling fields keep theirs.
    *
    * Starting a run aborts the previous one; an aborted run resolves with the
-   * result of the run that replaced it. If a step throws, the run rejects and
-   * errors are left unchanged.
+   * result of the run that replaced it, which also covers the aborted run's
+   * paths (editing `a` and then `b` quickly still validates both). If a step
+   * throws, the run rejects and errors are left unchanged.
    */
   validate(path?: string): Promise<RunResult<T>> {
+    let scope: Scope = path === undefined ? null : [path];
+    if (this.pending !== undefined) {
+      scope =
+        this.pending === null || scope === null ? null : [...this.pending, ...scope];
+    }
     this.controller?.abort();
     const controller = new AbortController();
     this.controller = controller;
-    const run = this.run(controller.signal, path).then(
+    this.pending = scope;
+    const run = this.run(controller.signal, scope).then(
       (result) => {
         if (controller.signal.aborted) return this.latest!;
-        this.finish(result, path);
+        this.finish(result, scope);
         return result;
       },
       (error: unknown) => {
         if (controller.signal.aborted) return this.latest!;
         this.controller = null;
+        this.pending = undefined;
         this.store.setStatus({ isValidating: false });
         throw error;
       }
@@ -84,20 +100,18 @@ export class Validation<T> {
     return run;
   }
 
-  private finish(result: RunResult<T>, path: string | undefined): void {
+  private finish(result: RunResult<T>, scope: Scope): void {
     this.controller = null;
+    this.pending = undefined;
     const errors = new Map(
       Object.entries(result.valid ? {} : result.errors) as [string, string][]
     );
-    this.store.replaceErrors(
-      errors,
-      path === undefined ? undefined : (errorPath) => isRelated(errorPath, path)
-    );
+    this.store.replaceErrors(errors, (errorPath) => inScope(scope, errorPath));
     this.store.setStatus({ isValidating: false });
     this.store.emit('validated', result);
   }
 
-  private async run(signal: AbortSignal, scope?: string): Promise<RunResult<T>> {
+  private async run(signal: AbortSignal, scope: Scope): Promise<RunResult<T>> {
     const store = this.store;
     const values = store.getValues();
     store.setStatus({ isValidating: true });
@@ -127,7 +141,7 @@ export class Validation<T> {
           addIssues: reportIssues
         });
       } else {
-        if (scope !== undefined && !isRelated(step.path, scope)) continue;
+        if (!inScope(scope, step.path)) continue;
         const alreadyInvalid = [...errors.keys()].some((path) =>
           isAtOrBelow(path, step.path)
         );

@@ -375,6 +375,31 @@ describe('runs', () => {
     expect(store.getSnapshot().isValidating).toBe(false);
   });
 
+  it('cover the paths of the run they abort', async () => {
+    const gate = deferred();
+    let calls = 0;
+    const { validation, store } = setup(
+      { ...valid, name: '', tags: [''] },
+      {
+        kind: 'check',
+        check: async () => {
+          if (calls++ === 0) await gate.promise;
+        }
+      },
+      { kind: 'schema', schema: userSchema }
+    );
+
+    const first = validation.validate('tags.0');
+    const second = validation.validate('name');
+    gate.resolve();
+    await Promise.all([first, second]);
+
+    expect(store.getSnapshot().errors).toEqual({
+      'tags.0': 'Empty tag',
+      name: 'Name is required'
+    });
+  });
+
   it('reject when a check throws, leaving errors unchanged', async () => {
     const { validation, store } = setup(valid, {
       kind: 'check',

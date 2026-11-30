@@ -214,6 +214,8 @@ export type FormState<T> = {
   readonly isTouched: boolean;
   readonly isValidating: boolean;
   readonly isSubmitting: boolean;
+  /** How many times `submit` was called; e.g. to show errors after the first attempt. */
+  readonly submitCount: number;
 };
 
 export type SubmitHandler<T, O> = (
@@ -288,6 +290,8 @@ export type InputHelper<T, P extends string = Path<T>> = <K extends P>(
 
 export type FormEvents<T, O> = {
   change: { path: Path<T>; value: unknown; previous: unknown };
+  /** A path was touched, e.g. an input lost focus. */
+  touch: { path: Path<T> };
   reset: { values: T };
   validate: { values: T };
   validated: ValidationResult<T, O>;
@@ -297,8 +301,10 @@ export type FormEvents<T, O> = {
 
 export type FormEventName = keyof FormEvents<unknown, unknown>;
 
-/** What a plugin receives: the full API plus event subscriptions. */
+/** What a plugin receives: the full API, the current state and event subscriptions. */
 export type FormInstance<T, O = unknown> = FormApi<T, O> & {
+  /** The current form state. */
+  getState(): FormState<T>;
   on<E extends FormEventName>(
     event: E,
     handler: (payload: FormEvents<T, O>[E]) => void
