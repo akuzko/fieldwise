@@ -6,7 +6,7 @@ This post proposes **v2**: a redesign with all of these features planned togethe
 
 Feedback on anything is welcome.
 
-> **Updated after the first round of feedback** (see the comments): the builder methods are now `.schema()` and `.check()`; fields expose `errorsBelow`; errors can sit inside a single value; generic helpers over several forms type-check; and the behaviour that clears errors on edit, orders validators and tracks `isDirty` is spelled out. The open questions are resolved; see [Decisions](#decisions).
+> **Updated after the first round of feedback** (see the comments): the builder methods are now `.schema()` and `.check()`; validation runs as an ordered pipeline in which each check sees the errors before it, so async checks can depend on the schema as in 1.x; fields expose `errorsBelow`; errors can sit inside a single value; generic helpers over several forms type-check; and the behaviour that clears errors on edit, orders validators and tracks `isDirty` is spelled out. The open questions are resolved; see [Decisions](#decisions).
 
 ## Why a major version
 
@@ -210,17 +210,22 @@ setErrors([
 
 ### Custom checks
 
+Validation is an **ordered pipeline**: the schema and the checks run one after another, in the order they were added, and each check sees the errors reported before it. This keeps the 1.x pattern of running an expensive async check only after the schema has accepted the value:
+
 ```ts
-order
-  .check((values, { addError }) => {
-    // Added before the schema, so this message wins over the schema's "Too small".
-    if (values.items.length === 0) addError('items', 'Add at least one item');
+const user = fieldwise(initial)
+  .schema(userSchema) // name: min(1)
+
+  // A field check: skipped if the schema (or an earlier check) already
+  // reported an error at 'name', so the request is only made for a valid name.
+  .check('name', async (name, { addError, signal }) => {
+    if (await isTaken(name, { signal })) addError('Already taken');
   })
-  .schema(orderSchema)
-  .check(async (values, { addError }) => {
-    for (const [index, item] of values.items.entries()) {
-      if (!(await skuExists(item.sku))) addError(`items.${index}.sku`, 'Unknown SKU');
-    }
+
+  // A whole-form check, with the errors reported so far:
+  .check(async (values, { errors, addError }) => {
+    if (errors.email || errors.name) return;
+    if (await isBlocked(values.email)) addError('email', 'This address is blocked');
   });
 
 // Issues with runtime paths, e.g. from validating a JSON field with its own schema:
@@ -230,10 +235,13 @@ settings.check((values, { addIssues }) => {
 });
 ```
 
-- Checks report errors with `addError(path, message)`, which checks the path, instead of returning an errors object. TypeScript doesn't check object literals returned from a callback for unknown keys, so a misspelled path in a returned object would compile.
-- The schema and all checks run, in the order they were added, even after one finds errors, so every problem shows at once.
-- For a path with several errors, the first one in that order wins.
-- Checks receive the raw form values, never the schema output.
+- **Order is the whole rule.** Each check waits for the ones before it and receives their errors as `errors`. There are no dependency options to learn.
+- **Field checks** (`.check(path, fn)`) are skipped when their path already has an error at or below it. When a single path is validated (`validate(path)`, which `validateOn` uses), only that path's field checks run, so editing `email` doesn't repeat the `name` uniqueness request.
+- **Whole-form checks always run,** even after errors, so every problem shows at once. They can return early by looking at `errors`.
+- **For a path with several errors, the first one wins,** in pipeline order. A friendlier check added before the schema overrides the schema's message.
+- **Put slow async checks last.** Errors are applied when the pipeline finishes, so a slow check delays everything after it. Independent requests that should run in parallel can share one check with `Promise.all`.
+- **A new run aborts the previous one.** `signal` lets a check cancel its request, and the results of an aborted run are discarded.
+- Checks report errors with `addError` instead of returning an errors object, because TypeScript doesn't check object literals returned from a callback for unknown keys. They receive the raw form values, never the schema output.
 - The builder methods are `.schema()` and `.check()`, so `validate()` only ever means "run validation now".
 
 ### Plugins and per-component forms
@@ -278,7 +286,7 @@ A plugin can return a cleanup function.
 |---|---|
 | `fieldwise(values).use(zod(schema))` | `fieldwise(values).schema(schema)` |
 | `form.registerValidator((values) => errors)` in a plugin | `.check((values, { addError }) => ...)` |
-| Error-dependent validators (`(values, syncErrors) => ...`) | Removed: all checks run; the first error per path wins |
+| Error-dependent validators (`(values, syncErrors) => ...`) | Checks added after the schema: `.check('name', fn)` (skipped if `name` already has an error), or `.check((values, { errors }) => ...)` |
 | `useSlice(['name', 'email'])` | `useSlice(['name', 'email'])` (paths) or `useField('name')` |
 | `fields.name.value / error / isTouched / isDirty` | Same, from `useField`, `useSlice` or `useForm().values` |
 | `fields.tags.issues`, `withIssues` | `useField('tags').errorsBelow`, or errors at the nested paths (`errors['tags.2']`), settable from anywhere with `setErrors` |
@@ -303,7 +311,7 @@ A plugin can return a cleanup function.
 The open questions from the first version of this post, as resolved with the feedback below:
 
 1. **Root error key:** `''`, also exported as `ROOT`. It is what an issue's `path: []` maps to, so issue lists need no translation.
-2. **Error-dependent validators:** removed. The schema and all checks run, and the first error per path wins. An opt-in ordering mode can be added later without breaking anything.
+2. **Error-dependent validators:** replaced by the ordered pipeline. Each check sees the errors reported before it, and field checks are skipped for paths that already have errors. (An earlier revision of this post removed them. That was a mistake, since it dropped the 1.x pattern of running an async uniqueness check only after the schema passed.)
 3. **Validation while editing:** a plugin, `validateOn('change' | 'blur', { afterSubmit })`.
 4. **Input helper:** `i(path)` stays on `useForm()` and `useSlice()`.
 5. **`useSlice`:** kept.

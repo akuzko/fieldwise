@@ -184,3 +184,59 @@ export {
   ConditionalFields,
   SliceInputs
 };
+
+/* Dependent checks: an async check that runs only if earlier validation passed */
+
+type User = { name: string; email: string; nickname?: string };
+declare function isTaken(
+  name: string,
+  options: { signal: AbortSignal }
+): Promise<boolean>;
+
+const userSchema = z.object({
+  name: z.string().min(1, 'Name is required'),
+  email: z.email(),
+  nickname: z.string().optional()
+});
+
+const user = fieldwise<User>({ name: '', email: '' })
+  .schema(userSchema)
+  // Field check: skipped if the schema already reported an error at 'name'.
+  .check('name', async (name, { addError, signal, values, errors }) => {
+    expectTypeOf(name).toEqualTypeOf<string>();
+    expectTypeOf(values).toEqualTypeOf<User>();
+    expectTypeOf(errors['email']).toEqualTypeOf<string | undefined>();
+    if (await isTaken(name, { signal })) addError('Already taken');
+    // @ts-expect-error a field check reports at its own path
+    addError('email', 'x');
+  })
+  // Whole-form check that depends on errors reported before it.
+  .check(async (values, { errors, addError }) => {
+    if (errors.email || errors.name) return;
+    if (values.email.endsWith('@example.com')) addError('email', 'Use a real address');
+  })
+  // Optional fields: the value may be missing.
+  .check('nickname', (nickname) => {
+    expectTypeOf(nickname).toEqualTypeOf<string | undefined>();
+  });
+
+// @ts-expect-error unknown path
+user.check('nmae', () => {});
+// @ts-expect-error the value type follows the path
+user.check('name', (name: number) => void name);
+
+// Validating one path (what validateOn does).
+async function validateName() {
+  const result = await user.useForm().validate('name');
+  return result.valid;
+}
+
+// Field checks on a generic T through `keyof T`.
+function withTitleCheck<T extends { common: Common }>(initial: T) {
+  return fieldwise(initial).check('common', (common, { addError }) => {
+    const typed: Common = common;
+    if (!typed.title) addError('Title is required');
+  });
+}
+
+export { validateName, withTitleCheck };

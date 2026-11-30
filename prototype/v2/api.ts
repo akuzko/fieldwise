@@ -51,6 +51,17 @@ export type Issue = StandardSchemaV1.Issue;
 /* -------------------------------------------------------------------------- */
 
 export type ValidatorContext<T> = {
+  /**
+   * Errors reported so far in this validation run: by the schema and the
+   * checks added before this one. Lets a check skip work, e.g. an expensive
+   * request, when earlier validation already failed.
+   */
+  readonly errors: ErrorMap<T>;
+  /**
+   * Aborted when this validation run is superseded by a newer one (the user
+   * edited and validation started again). Pass it to `fetch` and the like.
+   */
+  readonly signal: AbortSignal;
   /** Report an error. The path is checked against the form values. */
   addError(path: Path<T> | RootPath, message: string): void;
   /**
@@ -62,18 +73,41 @@ export type ValidatorContext<T> = {
 };
 
 /**
- * A custom validator, registered with `.check()`.
+ * A whole-form check, added with `.check(fn)`.
  *
  * - It receives the raw form values, never the schema output.
- * - It runs even when a schema or an earlier check found errors, so every
- *   problem shows at once.
  * - It reports errors through `addError` rather than returning an errors
  *   object: TypeScript doesn't check object literals returned from a callback
  *   for unknown keys, so a misspelled path in a returned object would compile.
+ * - See `FormApi.validate` for when it runs.
  */
 export type Validator<T> = (
   values: T,
   context: ValidatorContext<T>
+) => void | Promise<void>;
+
+export type FieldValidatorContext<T> = Omit<
+  ValidatorContext<T>,
+  'addError' | 'addIssues'
+> & {
+  /** All form values, for rules that depend on other fields. */
+  readonly values: T;
+  /** Report an error at the checked path. */
+  addError(message: string): void;
+  /** Report issues with paths relative to the checked path. */
+  addIssues(issues: readonly Issue[]): void;
+};
+
+/**
+ * A check for one path, added with `.check(path, fn)`. It is skipped when the
+ * validators before it already reported an error at or below its path, so an
+ * async uniqueness check runs only on values the schema accepted. When
+ * validating a single path (see `validate(path)`), only the field checks for
+ * that path run.
+ */
+export type FieldValidator<T, V> = (
+  value: V,
+  context: FieldValidatorContext<T>
 ) => void | Promise<void>;
 
 export type ValidationResult<T, O> =
@@ -224,12 +258,23 @@ export type FormApi<T, O> = {
    */
   setErrors(errors: Errors<T> | readonly Issue[]): void;
   /**
-   * Runs the schema and checks in the order they were added. All of them run,
-   * even after one finds errors; for a path with several errors, the first one
-   * in that order wins (add a friendlier `.check()` before the schema to
-   * override its message).
+   * Runs the schema and the checks one after another, in the order they were
+   * added; each check waits for the ones before it and sees their errors.
+   * - Every whole-form check runs, even after errors, so all problems show at
+   *   once; a check can return early by looking at `context.errors`.
+   * - A field check is skipped when its path already has an error at or
+   *   below it.
+   * - For a path with several errors, the first one in that order wins (add a
+   *   friendlier check before the schema to override its message).
+   * - Starting a new run aborts the previous one (`context.signal`); its
+   *   results are discarded.
+   * - If a check throws, the run rejects and errors are left unchanged.
+   *
+   * With `path`, the schema and whole-form checks still run, but only field
+   * checks for that path, and only errors at or below `path` are updated
+   * (used by `validateOn`).
    */
-  validate(): Promise<ValidationResult<T, O>>;
+  validate(path?: Path<T>): Promise<ValidationResult<T, O>>;
   submit: SubmitHandler<T, O>;
 };
 
@@ -266,8 +311,10 @@ export declare function logEvents(options?: {
 }): Plugin<any, any>;
 
 /**
- * Validates while the user edits. With `afterSubmit`, only once the form has
- * been submitted, so errors don't appear before the first attempt.
+ * Validates while the user edits: `validate(path)` for the changed or blurred
+ * path, so field checks for other paths (e.g. a uniqueness request) don't
+ * run. With `afterSubmit`, only once the form has been submitted, so errors
+ * don't appear before the first attempt.
  */
 export declare function validateOn(
   trigger: 'change' | 'blur',
@@ -337,8 +384,20 @@ export interface FormBuilder<T, O> extends FormHooks<T, O> {
   schema<S extends StandardSchemaV1>(
     schema: S & CheckSchemaInput<T, S>
   ): FormBuilder<T, StandardSchemaV1.InferOutput<S>>;
-  /** Validate with a function (see `Validator`). Doesn't change the output type. */
+  /**
+   * Validate with a function (see `Validator`). Runs after everything added
+   * before it; see `FormApi.validate`. Doesn't change the output type.
+   */
   check(validator: Validator<T>): FormBuilder<T, O>;
+  /** Validate one path (see `FieldValidator`). */
+  check<P extends Path<T>>(
+    path: P,
+    validator: FieldValidator<T, PathValue<T, P>>
+  ): FormBuilder<T, O>;
+  check<K extends keyof T & string>(
+    key: K,
+    validator: FieldValidator<T, T[K]>
+  ): FormBuilder<T, O>;
   use(plugin: Plugin<T, O>): FormBuilder<T, O>;
   /** The hooks without the builder methods, for exporting from a module. */
   hooks(): FormHooks<T, O>;

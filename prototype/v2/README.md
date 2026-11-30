@@ -71,10 +71,11 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
 - **Schemas through Standard Schema** (zod 3.24+/4, Valibot, ArkType, ...) with
   `.schema(schema)`. Form values are checked against the schema *input*; the
   schema *output* becomes `submit`'s first argument. No zod peer dependency.
-- **Custom validators are added with `.check(fn)`** and report through
-  `addError(path, message)` instead of returning an errors object (see
-  findings), or `addIssues(issues, at?)` for runtime paths. They never change
-  the output type. The builder methods are named `.schema()` / `.check()` so
+- **Custom validators are added with `.check(fn)` or `.check(path, fn)`** and
+  report through `addError` instead of returning an errors object (see
+  findings), or `addIssues` for runtime paths. They never change the output
+  type. They run as an ordered pipeline (see Behaviour), so a check can depend
+  on what the schema found. The builder methods are named `.schema()` / `.check()` so
   that `validate()` only ever means "run validation now".
 - **`validate()` returns a discriminated `ValidationResult`** (`valid: true`
   with `output`, or `valid: false` with `errors`) instead of an event with
@@ -160,12 +161,28 @@ Rules the types can't express, as specified in `api.ts`:
   it, and every error above it up to and including the root error. Errors at
   sibling paths stay until the next validation. Forms validated only on submit
   rely on this: a server error disappears once the field is edited.
-- **All validators run,** in the order `.schema()` and `.check()` were added,
-  even after one finds errors, so every problem shows at once. Checks receive
-  the raw values, never the schema output.
-- **The first error per path wins,** in that order (and in list order for
-  `setErrors(list)` / `addIssues`). A friendlier `.check()` added before the
-  schema overrides the schema's message for the same path.
+- **Validation is an ordered pipeline.** The schema and checks run one after
+  another, in the order `.schema()` and `.check()` were added. Each check
+  waits for the ones before it and receives their errors as
+  `context.errors`, so it can skip work: 1.x's "run the async uniqueness check
+  only if the schema passed" is `if (errors.name) return` in a whole-form
+  check, or simply a field check.
+- **Field checks (`.check(path, fn)`) are skipped** when the validators
+  before them reported an error at or below their path. When a single path is
+  validated (`validate(path)`, used by `validateOn`), only that path's field
+  checks run, so editing `email` doesn't repeat the `name` uniqueness request.
+- **Whole-form checks always run,** even after errors, so every problem shows
+  at once. All checks receive the raw values, never the schema output.
+- **Order is part of the API.** Slow async checks belong last: errors are
+  applied when the pipeline finishes, so a slow check delays everything after
+  it. Independent requests that should run in parallel can share one check
+  with `Promise.all`.
+- **A new run aborts the previous one.** Checks get `context.signal` to cancel
+  requests; results of an aborted run are discarded. If a check throws, the
+  run rejects and errors are left unchanged.
+- **The first error per path wins,** in pipeline order (and in list order for
+  `setErrors(list)` / `addIssues`). A friendlier check added before the schema
+  overrides the schema's message for the same path.
 - **Issues with no path or `path: []` go to the root** (`''`, exported as
   `ROOT`).
 - **`setErrors` replaces all errors;** paths it doesn't mention are cleared.
@@ -178,9 +195,10 @@ Rules the types can't express, as specified in `api.ts`:
 From discussion #19:
 
 - Root error key: `''`, exported as `ROOT`. It is what `path: []` maps to.
-- Error-dependent validators: dropped. All validators run, with the same-path
-  rule above. An opt-in ordering mode can be added later without breaking
-  anything if someone needs it.
+- Error-dependent validators: replaced by the ordered pipeline. Each check
+  sees the errors reported before it, and field checks skip paths that
+  already have errors. (An earlier revision dropped them; that removed the
+  1.x pattern of running an async check only after the schema passed.)
 - Validating while editing: a plugin (`validateOn`).
 - `i(path)`: kept on `useForm()` and `useSlice()`.
 - `useSlice`: kept.
