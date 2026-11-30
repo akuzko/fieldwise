@@ -1,4 +1,4 @@
-import { fieldwise, zod } from 'fieldwise';
+import { fieldwise } from 'fieldwise';
 import { z } from 'zod';
 import { Input } from '~/components/Input';
 import { CodeBlock } from '~/components/CodeBlock';
@@ -8,75 +8,42 @@ const schema = z.object({
   email: z.email('Invalid email address')
 });
 
-// Simulate async username availability check
-const checkUsernameAvailability = async (
-  username: string
-): Promise<boolean> => {
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  // Simulate that "admin" and "test" are taken
-  return username !== 'admin' && username !== 'test';
+// Simulates a server request; "admin" and "test" are taken.
+const isUsernameTaken = async (username: string, signal: AbortSignal) => {
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(resolve, 1000);
+    signal.addEventListener('abort', () => {
+      clearTimeout(timer);
+      reject(signal.reason);
+    });
+  });
+  return username === 'admin' || username === 'test';
 };
 
-// Custom async validator plugin
-const asyncUsernameValidator = (form: any) => {
-  form.registerValidator(
-    async (values: { username: string }, syncErrors?: any) => {
-      // Skip expensive server check if sync validation already failed
-      if (syncErrors?.username) return null;
-
-      const available = await checkUsernameAvailability(values.username);
-
-      if (!available) {
-        return { username: 'Username is already taken' };
-      }
-
-      return null;
+const signup = fieldwise({ username: '', email: '' })
+  .schema(schema)
+  // Runs after the schema, and only if it accepted the username.
+  .check('username', async (username, { addError, signal }) => {
+    if (await isUsernameTaken(username, signal)) {
+      addError('Username is already taken');
     }
-  );
-};
-
-const { useForm } = fieldwise({
-  username: '',
-  email: ''
-})
-  .use(zod(schema)) // Sync validator (Zod schema)
-  .use(asyncUsernameValidator) // Async validator (server check)
-  .hooks();
+  });
 
 export default function MultiValidatorExample() {
-  const { fields, i, emit, once, isValidating } = useForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    emit.later('validate');
-    once('validated', (values, errors) => {
-      if (errors) return emit('errors', errors);
-
-      alert(`Form valid! Username: ${values.username}, Email: ${values.email}`);
-    });
-  };
+  const { i, submit, isValidating } = signup.useForm();
 
   return (
     <div className="example">
-      <h3>Multi-Validator Example</h3>
       <p>
-        This example demonstrates multiple validators:
-        <br />
-        1. <strong>Sync validator</strong>: Zod schema validation
-        <br />
-        2. <strong>Async validator</strong>: Username availability check (with
-        syncErrors check)
-        <br />
-        <br />
-        Try usernames "admin" or "test" to see async validation in action.
-        <br />
-        <strong>Note:</strong> The async validator checks{' '}
-        <code>syncErrors</code> and skips the server request if sync validation
-        already failed!
+        Try usernames "admin" or "test" to see the async check. A username that
+        is too short fails the schema, so the server is never asked.
       </p>
 
-      <form onSubmit={handleSubmit}>
+      <form
+        onSubmit={submit((output) => {
+          alert(`Form valid! Username: ${output.username}, Email: ${output.email}`);
+        })}
+      >
         <div className="form-group">
           <label htmlFor="multi-username">Username</label>
           <Input
@@ -84,22 +51,11 @@ export default function MultiValidatorExample() {
             id="multi-username"
             placeholder="Username (try 'admin' or 'test')"
           />
-          {fields.username.error && (
-            <span className="error">{fields.username.error}</span>
-          )}
         </div>
 
         <div className="form-group">
           <label htmlFor="multi-email">Email</label>
-          <Input
-            {...i('email')}
-            id="multi-email"
-            type="email"
-            placeholder="Email"
-          />
-          {fields.email.error && (
-            <span className="error">{fields.email.error}</span>
-          )}
+          <Input {...i('email')} id="multi-email" type="email" placeholder="Email" />
         </div>
 
         <button type="submit" disabled={isValidating}>
@@ -114,73 +70,34 @@ export default function MultiValidatorExample() {
       )}
 
       <CodeBlock
-        title="Multiple Validators (Sync + Async)"
-        code={`import { fieldwise, zod } from 'fieldwise';
+        title="Schema + Async Field Check"
+        code={`import { fieldwise } from 'fieldwise';
 import { z } from 'zod';
 
-// Zod schema for synchronous validation
 const schema = z.object({
-  username: z.string()
-    .min(3, 'Username must be at least 3 characters'),
+  username: z.string().min(3, 'Username must be at least 3 characters'),
   email: z.email('Invalid email address')
 });
 
-// Simulate async username availability check
-const checkUsernameAvailability = async (
-  username: string
-): Promise<boolean> => {
-  await new Promise((resolve) => setTimeout(resolve, 1000));
-  // Simulate that "admin" and "test" are taken
-  return username !== 'admin' && username !== 'test';
-};
-
-// Custom async validator plugin
-const asyncUsernameValidator = (form: any) => {
-  form.registerValidator(
-    async (values: { username: string }, syncErrors?: any) => {
-      // Skip expensive server check if sync validation already failed
-      if (syncErrors?.username) return null;
-
-      const available = await checkUsernameAvailability(values.username);
-
-      if (!available) {
-        return { username: 'Username is already taken' };
-      }
-
-      return null;
+const signup = fieldwise({ username: '', email: '' })
+  .schema(schema)
+  // A field check runs after everything added before it, and is skipped
+  // if 'username' already has an error, so the request is only made for
+  // a username the schema accepted.
+  .check('username', async (username, { addError, signal }) => {
+    if (await isUsernameTaken(username, signal)) {
+      addError('Username is already taken');
     }
-  );
-};
+  });
 
-// Create form with multiple validators
-const { useForm } = fieldwise({
-  username: '',
-  email: ''
-})
-  .use(zod(schema))              // Sync validation
-  .use(asyncUsernameValidator)   // Async validation
-  .hooks();
-
-function MultiValidatorExample() {
-  const { i, emit, once } = useForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    emit.later('validate');
-    once('validated', (values, errors) => {
-      if (errors) return emit('errors', errors);
-
-      console.log('All validations passed:', values);
-    });
-  };
+function SignupForm() {
+  const { i, submit, isValidating } = signup.useForm();
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit((output) => console.log('All checks passed:', output))}>
       <Input {...i('username')} placeholder="Username" />
       <Input {...i('email')} placeholder="Email" />
-
-      <button type="submit">Submit</button>
+      <button type="submit" disabled={isValidating}>Submit</button>
     </form>
   );
 }`}

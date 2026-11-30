@@ -61,9 +61,9 @@ function ContactFields() {
 }
 
 function ResetButton() {
-  const { emit } = useForm();
+  const { reset } = useForm();
 
-  return <button onClick={() => emit('reset')}>Reset Form</button>;
+  return <button onClick={() => reset()}>Reset Form</button>;
 }
 
 export default function SliceExample() {
@@ -118,10 +118,10 @@ function ContactFields() {
   );
 }
 
-// Reset button needs access to emit only
+// Reset button only needs a command
 function ResetButton() {
-  const { emit } = useForm();
-  return <button onClick={() => emit('reset')}>Reset</button>;
+  const { reset } = useForm();
+  return <button onClick={() => reset()}>Reset</button>;
 }`}
       />
     </div>

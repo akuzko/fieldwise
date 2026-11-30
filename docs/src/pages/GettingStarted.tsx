@@ -10,35 +10,37 @@ export default function GettingStarted() {
         <pre>
           <code>npm install fieldwise zod</code>
         </pre>
+        <p>
+          zod is optional: any{' '}
+          <a href="https://standardschema.dev">Standard Schema</a> library
+          works, and forms work without one.
+        </p>
       </section>
 
       <section>
         <h2>Quick Start</h2>
         <p>
-          Create your form hooks using the <code>fieldwise</code> builder:
+          Define the form once with the <code>fieldwise</code> builder:
         </p>
         <CodeBlock
           defaultExpanded
           title="forms/user.ts"
-          code={`import { fieldwise, zod } from 'fieldwise';
+          code={`import { fieldwise } from 'fieldwise';
 import { z } from 'zod';
 
 // Define your schema
 const userSchema = z.object({
   name: z.string().min(1, 'Name is required'),
-  email: z.email('Invalid email address')
+  email: z.email('Invalid email address'),
+  address: z.object({ city: z.string().min(1, 'City is required') })
 });
 
-type UserFormValues = z.infer<typeof userSchema>;
+type UserFormValues = z.input<typeof userSchema>;
 
-const emptyUser: UserFormValues = { name: '', email: '' };
+const emptyUser: UserFormValues = { name: '', email: '', address: { city: '' } };
 
-// Create form hooks
-const { useForm, useSlice } = fieldwise(emptyUser)
-  .use(zod(userSchema))
-  .hooks();
-
-export { useForm as useUserForm, useSlice as useUserSlice };`}
+// Create the form
+export const userForm = fieldwise(emptyUser).schema(userSchema);`}
         />
       </section>
 
@@ -47,29 +49,25 @@ export { useForm as useUserForm, useSlice as useUserSlice };`}
         <CodeBlock
           defaultExpanded
           title="components/UserForm.tsx"
-          code={`import { useUserForm } from './forms';
+          code={`import { userForm } from './forms/user';
+
+// Re-renders only when 'address.city' changes
+function CityField() {
+  const city = userForm.useField('address.city');
+  return <Input {...city.input()} placeholder="City" />;
+}
 
 function UserForm() {
-  const { emit, once, i, isValidating } = useUserForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    emit.later('validate');
-    once('validated', (values, errors) => {
-      if (errors) return emit('errors', errors);
-
-      console.log('Form submitted:', values);
-    });
-  };
+  const { i, submit, isSubmitting } = userForm.useForm();
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit((output) => console.log('Form submitted:', output))}>
       <Input {...i('name')} placeholder="Name" />
       <Input {...i('email')} placeholder="Email" />
+      <CityField />
 
-      <button type="submit" disabled={isValidating}>
-        {isValidating ? 'Validating...' : 'Submit'}
+      <button type="submit" disabled={isSubmitting}>
+        {isSubmitting ? 'Saving...' : 'Submit'}
       </button>
     </form>
   );

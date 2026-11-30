@@ -37,12 +37,17 @@ export default function Examples() {
 
         <Link to="/examples/validation" className="example-card">
           <h3>Form Validation</h3>
-          <p>Form with Zod schema validation and error display.</p>
+          <p>Form with schema validation and error display.</p>
         </Link>
 
         <Link to="/examples/multiple-validators" className="example-card">
-          <h3>Multiple Validators</h3>
-          <p>Form with multiple validators applied to fields.</p>
+          <h3>Validation Pipeline</h3>
+          <p>A schema followed by an async check that runs only when the schema passed.</p>
+        </Link>
+
+        <Link to="/examples/nested" className="example-card">
+          <h3>Nested Forms & Arrays</h3>
+          <p>Nested objects, list rows with stable keys, reusable sub-forms and server errors.</p>
         </Link>
       </div>
     </div>
