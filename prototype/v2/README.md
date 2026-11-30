@@ -1,8 +1,9 @@
 # v2 type prototype
 
-A type-only sketch of the proposed fieldwise v2 API. Nothing here runs: the
-functions are `declare`d. The goal is to check that TypeScript can express the
-API before it is posted for discussion and implemented.
+A type-only sketch of the fieldwise v2 API proposed in
+[discussion #19](https://github.com/akuzko/fieldwise/discussions/19). Nothing
+here runs: the functions are `declare`d. The goal is to check that TypeScript
+can express the API before it is implemented.
 
 ```sh
 npm run typecheck:v2   # tsc -p prototype/v2
@@ -15,6 +16,7 @@ npm run typecheck:v2   # tsc -p prototype/v2
 | `api.ts` | The declared public API: builder, hooks, field/array/form APIs, errors, validators, plugins |
 | `test/paths.test-d.ts` | Path type tests |
 | `test/api.test-d.ts` | API tests against real zod 4 schemas |
+| `test/consumers.test-d.ts` | Requirements raised by consumers in #19 |
 | `perf/generate.mjs` | Generator for synthetic forms used to measure compile time |
 
 The `.test-d.ts` files contain `expectTypeOf` assertions and `@ts-expect-error`
@@ -23,7 +25,7 @@ lines; they are type-checked only and are not picked up by `vitest run`.
 ## What the API looks like
 
 ```tsx
-const order = fieldwise(initialValues).validate(orderSchema); // any Standard Schema
+const order = fieldwise(initialValues).schema(orderSchema);   // any Standard Schema
 
 function CustomerName() {
   const name = order.useField('customer.name');        // Field<string>
@@ -57,14 +59,23 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
   This replaces the 1.x `FORM_ERROR` symbol, the `withIssues` side channel and
   the `WeakMap` that lost nested issues when errors were copied. Server errors
   can be passed in as they arrive.
-- **`FieldState.error` is the error at exactly that path**; `invalid` says
-  whether that path *or anything below it* has an error. `isTouched` and
-  `isDirty` likewise cover the subtree.
+- **`FieldState.error` is the error at exactly that path**; `errorsBelow` maps
+  the errors below it by relative path (`{ '2': 'already taken' }`), and
+  `invalid` says whether there is any error at or below it. `isTouched` and
+  `isDirty` likewise cover the subtree. `errorsBelow` is also part of
+  `input()`, so a single controlled list or key/value editor can mark its rows.
+- **Errors can sit inside a single value**, e.g. `'config.retries'` under a
+  string field holding JSON. Only runtime issue lists (`setErrors(list)`,
+  `addIssues`) can put them there; typed APIs reject such paths. They are read
+  through `errorsBelow` and the `errors` map, and count for `invalid`.
 - **Schemas through Standard Schema** (zod 3.24+/4, Valibot, ArkType, ...) with
-  `.validate(schema)`. Form values are checked against the schema *input*; the
+  `.schema(schema)`. Form values are checked against the schema *input*; the
   schema *output* becomes `submit`'s first argument. No zod peer dependency.
-- **Custom validators report through `addError(path, message)`** instead of
-  returning an errors object (see findings). They never change the output type.
+- **Custom validators are added with `.check(fn)`** and report through
+  `addError(path, message)` instead of returning an errors object (see
+  findings), or `addIssues(issues, at?)` for runtime paths. They never change
+  the output type. The builder methods are named `.schema()` / `.check()` so
+  that `validate()` only ever means "run validation now".
 - **`validate()` returns a discriminated `ValidationResult`** (`valid: true`
   with `output`, or `valid: false` with `errors`) instead of an event with
   positional arguments.
@@ -72,7 +83,18 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
   value)` checks the value against the path.
 - **Plugins receive the form API plus `on(event)`** and may return a cleanup.
   They can't change the output type, so the `.use()` overloads and hidden type
-  tags from 1.1 go away.
+  tags from 1.1 go away. `fieldwise.defaults({ plugins })` applies plugins to
+  every form created afterwards (e.g. `logEvents()`, replacing 1.x
+  `Form.debugMode`). Validating while editing is a plugin:
+  `validateOn('change', { afterSubmit: true })`.
+- **`i(path)` stays on `useForm()` and `useSlice()`** results, for fields that
+  can't have their own hook call (e.g. shown only for one option of a select).
+  On a slice it accepts the subscribed paths only.
+- **`useField` and `scope` also accept `keyof T`**, which TypeScript can check
+  for a generic `T`; together with whole-form operations that don't take a path
+  (`submit`, `reset`, `setErrors(list)`, `setError('')`, `isDirty`), this lets a
+  generic helper over `T extends { common: Common }` work without casts.
+- **Minimum versions:** React 18, TypeScript 5.0.
 - **`scope(path)`** returns the same hooks for a nested value, with relative
   paths, so `AddressFields` works on `shipping` and `billing` alike.
 
@@ -91,7 +113,7 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
    question.
 3. **Returned error objects aren't checked for unknown keys.** TypeScript skips
    excess-property checks on object literals returned from callbacks, so
-   `validate(() => ({ 'customer.phone': 'x' }))` compiles even though the path
+   `check(() => ({ 'customer.phone': 'x' }))` would compile even though the path
    doesn't exist. That is why validators use `addError`, where paths are checked.
    `setErrors({...})` with a literal is checked.
 4. **Generic components need care.** Inside `function TextField<T>`, `PathValue<T,
@@ -100,7 +122,11 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
    concrete sub-type (`FormHooks<Address>`), `PathOf<T, string>` props, and
    passing an already-subscribed `FieldApi<string, string>`. `PathOf` and
    `ArrayPath` are wrapped in `Extract<..., Path<T>>` so TypeScript can see in
-   generic code that they are valid paths.
+   generic code that they are valid paths. Generic helpers over the *whole* form
+   (`T extends { common: Common }`) work through the `keyof T` overloads: in
+   `consumers.test-d.ts`, `scope('common')` on a generic `T` is accepted where a
+   `FormHooks<Common>` is expected, and `scope('other')` with a different type
+   is rejected.
 5. **Compile time is acceptable for realistic forms.** Measured with TypeScript
    5.9 on synthetic forms mixing `useField`, template-literal paths, `useArray`,
    `useSlice` and `setErrors`:
@@ -125,12 +151,39 @@ setErrors({ 'items.2.sku': 'Unknown SKU', '': 'Could not save' }); // plain JSON
 8. **Minimum TypeScript: 5.0** (`const` type parameters for `useSlice`). Checked
    with 5.0.4 and 5.9.3.
 
-## Open questions for the discussion
+## Behaviour
 
-- Root error key: `''`, or a named key such as `'$form'`?
-- Should validators get the 1.x "error-dependent" mode (run after others, with
-  their errors), or is ordering left to a single function validator?
-- Per-field validation (on change / on blur) as built-in options or a plugin?
-- Is `MaxDepth = 8` the right default, and should it be configurable?
-- Keep `useSlice`, or is `useField` plus `useForm` enough?
-- React floor: 18, or 19 only (`use`, `useOptimistic`, actions)?
+Rules the types can't express, as specified in `api.ts`:
+
+- **Editing clears errors.** `setValue(path)` (and every `useArray` operation,
+  as an edit of the array path) clears the error at `path`, every error below
+  it, and every error above it up to and including the root error. Errors at
+  sibling paths stay until the next validation. Forms validated only on submit
+  rely on this: a server error disappears once the field is edited.
+- **All validators run,** in the order `.schema()` and `.check()` were added,
+  even after one finds errors, so every problem shows at once. Checks receive
+  the raw values, never the schema output.
+- **The first error per path wins,** in that order (and in list order for
+  `setErrors(list)` / `addIssues`). A friendlier `.check()` added before the
+  schema overrides the schema's message for the same path.
+- **Issues with no path or `path: []` go to the root** (`''`, exported as
+  `ROOT`).
+- **`setErrors` replaces all errors;** paths it doesn't mention are cleared.
+- **`reset(values)` sets the `isDirty` baseline** and clears errors and touched
+  state. `isDirty` compares structurally: adding a row and removing it again is
+  clean, reordering rows is dirty. Stable array keys don't affect it.
+
+## Resolved questions
+
+From discussion #19:
+
+- Root error key: `''`, exported as `ROOT`. It is what `path: []` maps to.
+- Error-dependent validators: dropped. All validators run, with the same-path
+  rule above. An opt-in ordering mode can be added later without breaking
+  anything if someone needs it.
+- Validating while editing: a plugin (`validateOn`).
+- `i(path)`: kept on `useForm()` and `useSlice()`.
+- `useSlice`: kept.
+- Builder naming: `.schema()` and `.check()`.
+- `MaxDepth`: 8, not configurable for now.
+- React: 18+.

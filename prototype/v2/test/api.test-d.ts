@@ -5,6 +5,7 @@ import {
   fieldwise,
   useFieldwise,
   type Errors,
+  type ErrorMap,
   type FieldApi,
   type FormHooks,
   type FormInstance,
@@ -46,7 +47,7 @@ const initial: OrderValues = {
   items: [{ sku: '', qty: '1', tags: [] }]
 };
 
-const order = fieldwise(initial).validate(orderSchema);
+const order = fieldwise(initial).schema(orderSchema);
 
 function OrderForm() {
   const { values, errors, formError, isDirty, submit } = order.useForm();
@@ -183,7 +184,7 @@ async function validation() {
   if (result.valid) {
     expectTypeOf(result.output).toEqualTypeOf<OrderOutput>();
   } else {
-    expectTypeOf(result.errors).toEqualTypeOf<Errors<OrderValues>>();
+    expectTypeOf(result.errors).toEqualTypeOf<ErrorMap<OrderValues>>();
   }
 }
 
@@ -210,12 +211,12 @@ function serverErrors() {
 }
 
 // Custom validators report errors; they don't change the output type.
-const withCustom = order.validate((values, { addError }) => {
+const withCustom = order.check((values, { addError }) => {
   if (values.items.length > 10) addError('items', 'Too many items');
 });
 expectTypeOf(withCustom).toEqualTypeOf<typeof order>();
 
-order.validate(async (values, { addError }) => {
+order.check(async (values, { addError }) => {
   await Promise.resolve();
   values.items.forEach((item, index) => {
     if (!item.sku) addError(`items.${index}.sku`, 'Required');
@@ -232,12 +233,12 @@ order.validate(async (values, { addError }) => {
 const person = z.object({ name: z.string(), age: z.coerce.number() });
 
 // Coerced fields accept anything the coercion accepts.
-fieldwise({ name: '', age: '' }).validate(person);
-fieldwise({ name: '', age: 0 }).validate(person);
+fieldwise({ name: '', age: '' }).schema(person);
+fieldwise({ name: '', age: 0 }).schema(person);
 // @ts-expect-error name must be a string
-fieldwise({ name: 0, age: 0 }).validate(person);
+fieldwise({ name: 0, age: 0 }).schema(person);
 // @ts-expect-error missing field
-fieldwise({ name: '' }).validate(z.object({ name: z.string(), age: z.number() }));
+fieldwise({ name: '' }).schema(z.object({ name: z.string(), age: z.number() }));
 
 // Without a schema the output is the values.
 const plain = fieldwise({ name: '' });
@@ -268,7 +269,7 @@ order.use((_form: FormInstance<{ other: string }>) => {});
 
 function Dialog({ id }: { id: number }) {
   const form = useFieldwise(
-    () => fieldwise({ id, title: '', tags: [] as string[] }).validate(
+    () => fieldwise({ id, title: '', tags: [] as string[] }).schema(
       z.object({ id: z.number(), title: z.string().min(1), tags: z.array(z.string()) })
     ),
     [id]

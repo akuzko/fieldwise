@@ -1,6 +1,9 @@
 /**
  * Proposed v2 public API, declared without an implementation so that the
  * types can be checked and discussed before any runtime code is written.
+ *
+ * Behaviour that types can't express is specified in the doc comments here and
+ * summarised in README.md ("Behaviour").
  */
 import type { ArrayPath, Path, PathValue } from './paths';
 import type { StandardSchemaV1 } from './standardSchema';
@@ -9,37 +12,64 @@ export type { ArrayPath, Path, PathOf, PathValue } from './paths';
 export type { StandardSchemaV1 } from './standardSchema';
 
 /* -------------------------------------------------------------------------- */
-/* Errors and validation                                                      */
+/* Errors                                                                     */
 /* -------------------------------------------------------------------------- */
 
 /**
  * The path of the form itself, for errors that don't belong to any field
- * (a schema-level `.refine()` without a `path`, a failed save).
+ * (a schema-level `.refine()` without a `path`, a failed save). An issue with
+ * an empty path (`path: []`) lands here.
  */
 export type RootPath = '';
+export declare const ROOT: RootPath;
 
 /**
- * Errors keyed by path. A plain, serializable object: server responses can be
- * passed to `setErrors` as they are, and copying it loses nothing.
+ * Errors keyed by path, as written by the app. Keys are checked against the
+ * form values. A plain, serializable object: copying it loses nothing.
  */
 export type Errors<T> = { readonly [P in Path<T> | RootPath]?: string };
 
 /**
+ * Errors as read back from the form. Besides the paths of `Errors<T>`, it may
+ * hold paths *inside* a single value, e.g. `'config.retries'` under a string
+ * field holding JSON, which only issue lists can set.
+ */
+export type ErrorMap<T> = Errors<T> & {
+  readonly [path: string]: string | undefined;
+};
+
+/**
  * An issue with an array path from the form root. Standard Schema issues
- * (`result.issues` of any schema library) have this shape.
+ * (`result.issues` of any schema library) have this shape, as do many API
+ * error responses. Paths are runtime data and aren't checked at compile time;
+ * they may point inside a single value.
  */
 export type Issue = StandardSchemaV1.Issue;
+
+/* -------------------------------------------------------------------------- */
+/* Validation                                                                 */
+/* -------------------------------------------------------------------------- */
 
 export type ValidatorContext<T> = {
   /** Report an error. The path is checked against the form values. */
   addError(path: Path<T> | RootPath, message: string): void;
+  /**
+   * Report issues with runtime paths, e.g. from parsing a JSON field with
+   * another schema. `at` prefixes every issue path, so issues found inside the
+   * value of `at` can be reported relative to it.
+   */
+  addIssues(issues: readonly Issue[], at?: Path<T>): void;
 };
 
 /**
- * A custom validator. Reports errors through `addError` rather than returning
- * an errors object: TypeScript doesn't check object literals returned from a
- * callback for unknown keys, so a misspelled path in a returned object would
- * compile.
+ * A custom validator, registered with `.check()`.
+ *
+ * - It receives the raw form values, never the schema output.
+ * - It runs even when a schema or an earlier check found errors, so every
+ *   problem shows at once.
+ * - It reports errors through `addError` rather than returning an errors
+ *   object: TypeScript doesn't check object literals returned from a callback
+ *   for unknown keys, so a misspelled path in a returned object would compile.
  */
 export type Validator<T> = (
   values: T,
@@ -48,7 +78,7 @@ export type Validator<T> = (
 
 export type ValidationResult<T, O> =
   | { readonly valid: true; readonly values: T; readonly output: O }
-  | { readonly valid: false; readonly values: T; readonly errors: Errors<T> };
+  | { readonly valid: false; readonly values: T; readonly errors: ErrorMap<T> };
 
 /**
  * Resolves to `unknown` when the form values are acceptable schema input, and
@@ -72,11 +102,22 @@ export type FieldState<V> = {
   readonly value: V;
   /** The error at exactly this path. */
   readonly error: string | null;
-  /** Whether this path or any path below it has an error. */
+  /**
+   * Errors strictly below this path, keyed by path relative to it:
+   * `{ '2': 'already taken' }` for a `tags` array, `{ 'retries': '...' }` for
+   * a JSON string. Lets a single controlled component (a list or key/value
+   * editor) find the entries that are wrong. Empty when there are none.
+   */
+  readonly errorsBelow: { readonly [relativePath: string]: string };
+  /** Whether this path or anything below it has an error. */
   readonly invalid: boolean;
-  /** Whether this path or any path below it was changed or touched. */
+  /** Whether this path or anything below it was changed or touched. */
   readonly isTouched: boolean;
-  /** Whether the value differs from the initial / last reset value. */
+  /**
+   * Whether the value differs from the baseline: the initial values, or the
+   * values of the last `reset`. Compared structurally (see `isEqual`), so
+   * adding a row and removing it again is clean, and reordering rows is dirty.
+   */
   readonly isDirty: boolean;
 };
 
@@ -87,10 +128,12 @@ export type InputProps<P extends string, V> = {
   readonly onChange: (value: V) => void;
   readonly onBlur: () => void;
   readonly error: string | null;
+  readonly errorsBelow: { readonly [relativePath: string]: string };
 };
 
 export type FieldApi<P extends string, V> = FieldState<V> & {
   readonly path: P;
+  /** See `FormApi.setValue` for which errors this clears. */
   setValue(value: V | ((previous: V) => V)): void;
   touch(): void;
   /** `<TextInput {...field.input()} />` */
@@ -106,6 +149,11 @@ export type ArrayItem<P extends string> = {
 
 type ElementOf<A> = NonNullable<A> extends readonly (infer E)[] ? E : never;
 
+/**
+ * Every operation counts as an edit of the array path: it clears errors as
+ * `setValue` on the array would. Errors, touched state and keys of the
+ * remaining items move with them.
+ */
 export type ArrayApi<P extends string, E> = {
   readonly items: readonly ArrayItem<P>[];
   append(...items: E[]): void;
@@ -123,10 +171,11 @@ export type ArrayApi<P extends string, E> = {
 
 export type FormState<T> = {
   readonly values: T;
-  readonly errors: Errors<T>;
+  readonly errors: ErrorMap<T>;
   /** The error at the root path (see `RootPath`). */
   readonly formError: string | null;
   readonly isValid: boolean;
+  /** See `FieldState.isDirty`. */
   readonly isDirty: boolean;
   readonly isTouched: boolean;
   readonly isValidating: boolean;
@@ -135,40 +184,74 @@ export type FormState<T> = {
 
 export type SubmitHandler<T, O> = (
   onValid: (output: O, values: T) => void | Promise<void>,
-  onInvalid?: (errors: Errors<T>, values: T) => void | Promise<void>
+  onInvalid?: (errors: ErrorMap<T>, values: T) => void | Promise<void>
 ) => (event?: { preventDefault?: () => void }) => Promise<void>;
 
-/** Commands available to every hook and plugin. Stable across renders. */
+/**
+ * Commands available to every hook and plugin. Stable across renders.
+ *
+ * Operations that don't take a path type-check for a generic `T` too, so
+ * generic helpers over several forms can use them.
+ */
 export type FormApi<T, O> = {
   getValues(): T;
   getValue<P extends Path<T>>(path: P): PathValue<T, P>;
+  /**
+   * Sets a value and clears the errors it invalidates:
+   * - the error at `path` and every error below it (they described the old
+   *   value),
+   * - the errors above it, up to and including the root error (`items.2`,
+   *   `items`, `''`: an array-level `min(1)` or "duplicate entry" error
+   *   described the old value too).
+   * Errors at sibling paths stay until the next validation.
+   */
   setValue<P extends Path<T>>(path: P, value: PathValue<T, P>): void;
   touch(path: Path<T>): void;
-  /** Replace the values and the dirty baseline; defaults to the initial values. */
+  /**
+   * Replaces the values and makes them the new `isDirty` baseline (e.g.
+   * `reset(saved)` after a successful save); defaults to the initial values.
+   * Clears all errors and touched state.
+   */
   reset(values?: T): void;
   setError(path: Path<T> | RootPath, error: string | null): void;
   /**
-   * Replace all errors, e.g. with the ones a server returned. Accepts an
-   * errors object, or a list of issues with array paths from the form root
-   * (the shape schema libraries and many APIs use):
-   * `[{ path: ['tags', 2], message: 'already taken' }]`. A list is runtime
-   * data, so its paths aren't checked at compile time; issues without a path
-   * go to the root, and the first message for a path wins.
+   * Replaces all errors, e.g. with the ones a server returned: paths that
+   * aren't mentioned are cleared. Accepts an errors object (keys checked), or
+   * a list of issues with array paths from the form root:
+   * `[{ path: ['tags', 2], message: 'already taken' }, { path: [], message }]`.
+   * Issues without a path or with an empty one go to the root. The first
+   * message for a path wins.
    */
   setErrors(errors: Errors<T> | readonly Issue[]): void;
+  /**
+   * Runs the schema and checks in the order they were added. All of them run,
+   * even after one finds errors; for a path with several errors, the first one
+   * in that order wins (add a friendlier `.check()` before the schema to
+   * override its message).
+   */
   validate(): Promise<ValidationResult<T, O>>;
   submit: SubmitHandler<T, O>;
 };
 
+/** Input props for paths read through a whole-form or slice hook. */
+export type InputHelper<T, P extends string = Path<T>> = <K extends P>(
+  path: K
+) => InputProps<K, PathValue<T, K>>;
+
 export type FormEvents<T, O> = {
   change: { path: Path<T>; value: unknown; previous: unknown };
   reset: { values: T };
+  validate: { values: T };
   validated: ValidationResult<T, O>;
+  /** `submit` was called; fired before validation. */
+  submit: { values: T };
 };
+
+export type FormEventName = keyof FormEvents<unknown, unknown>;
 
 /** What a plugin receives: the full API plus event subscriptions. */
 export type FormInstance<T, O = unknown> = FormApi<T, O> & {
-  on<E extends keyof FormEvents<T, O>>(
+  on<E extends FormEventName>(
     event: E,
     handler: (payload: FormEvents<T, O>[E]) => void
   ): () => void;
@@ -177,29 +260,50 @@ export type FormInstance<T, O = unknown> = FormApi<T, O> & {
 /** A plugin may return a cleanup function. */
 export type Plugin<T, O = T> = (form: FormInstance<T, O>) => void | (() => void);
 
+/** Logs form events to the console. */
+export declare function logEvents(options?: {
+  only?: readonly FormEventName[];
+}): Plugin<any, any>;
+
+/**
+ * Validates while the user edits. With `afterSubmit`, only once the form has
+ * been submitted, so errors don't appear before the first attempt.
+ */
+export declare function validateOn(
+  trigger: 'change' | 'blur',
+  options?: { afterSubmit?: boolean }
+): Plugin<any, any>;
+
 /* -------------------------------------------------------------------------- */
 /* Hooks                                                                      */
 /* -------------------------------------------------------------------------- */
 
 type SliceFields<T, P extends readonly string[]> = {
-  readonly [K in P[number]]: FieldState<
-    PathValue<T, K & string>
-  >;
+  readonly [K in P[number]]: FieldState<PathValue<T, K & string>>;
 };
 
 /**
  * Hooks bound to a value of type `T`: the whole form, or a part of it (see
  * `scope`). Each hook subscribes only to what it reads.
+ *
+ * `useField` and `scope` also accept top-level keys through `keyof T`, which
+ * TypeScript can check when `T` is a type parameter: a generic helper over
+ * `T extends { common: Common }` can call `scope('common')`.
  */
 export type FormHooks<T, O = unknown> = {
   /** Re-renders on any change. */
-  useForm(): FormState<T> & FormApi<T, O>;
+  useForm(): FormState<T> & FormApi<T, O> & { i: InputHelper<T> };
   /** Re-renders when this path, or anything below it, changes. */
   useField<P extends Path<T>>(path: P): FieldApi<P, PathValue<T, P>>;
-  /** Re-renders when any of `paths` changes. */
+  useField<K extends keyof T & string>(key: K): FieldApi<K, T[K]>;
+  /**
+   * Re-renders when any of `paths`, or anything below them, changes. `i()`
+   * accepts the subscribed paths only.
+   */
   useSlice<const P extends readonly Path<T>[]>(
     paths: P
-  ): { readonly fields: SliceFields<T, P> } & FormApi<T, O>;
+  ): { readonly fields: SliceFields<T, P>; i: InputHelper<T, P[number]> } &
+    FormApi<T, O>;
   /** Re-renders when items are added, removed or moved, not when they change. */
   useArray<P extends ArrayPath<T>>(
     path: P
@@ -210,6 +314,7 @@ export type FormHooks<T, O = unknown> = {
    * `<AddressFields form={hooks.scope('shipping')} />`.
    */
   scope<P extends Path<T>>(path: P): FormHooks<NonNullable<PathValue<T, P>>, O>;
+  scope<K extends keyof T & string>(key: K): FormHooks<NonNullable<T[K]>, O>;
 };
 
 /* -------------------------------------------------------------------------- */
@@ -229,23 +334,35 @@ export interface FormBuilder<T, O> extends FormHooks<T, O> {
    * must be acceptable schema input; the schema output becomes the `output`
    * passed to `submit` handlers.
    */
-  validate<S extends StandardSchemaV1>(
+  schema<S extends StandardSchemaV1>(
     schema: S & CheckSchemaInput<T, S>
   ): FormBuilder<T, StandardSchemaV1.InferOutput<S>>;
-  /** Validate with a function. Doesn't change the output type. */
-  validate(validator: Validator<T>): FormBuilder<T, O>;
+  /** Validate with a function (see `Validator`). Doesn't change the output type. */
+  check(validator: Validator<T>): FormBuilder<T, O>;
   use(plugin: Plugin<T, O>): FormBuilder<T, O>;
   /** The hooks without the builder methods, for exporting from a module. */
   hooks(): FormHooks<T, O>;
 }
 
-export declare function fieldwise<T extends object>(
-  initialValues: T,
-  options?: FieldwiseOptions
-): FormBuilder<T, T>;
+export type FieldwiseDefaults = FieldwiseOptions & {
+  /**
+   * Applied to every form created afterwards, before its own plugins, e.g.
+   * `fieldwise.defaults({ plugins: [logEvents({ only: ['reset'] })] })`.
+   */
+  plugins?: readonly Plugin<any, any>[];
+};
+
+export declare const fieldwise: {
+  <T extends object>(initialValues: T, options?: FieldwiseOptions): FormBuilder<
+    T,
+    T
+  >;
+  /** Sets options and plugins for every form created afterwards. */
+  defaults(defaults: FieldwiseDefaults): void;
+};
 
 /** A form owned by a component; re-created when `deps` change. */
 export declare function useFieldwise<T, O>(
   factory: () => FormBuilder<T, O>,
   deps?: readonly unknown[]
-): FormHooks<T, O> & FormState<T> & FormApi<T, O>;
+): FormHooks<T, O> & FormState<T> & FormApi<T, O> & { i: InputHelper<T> };
