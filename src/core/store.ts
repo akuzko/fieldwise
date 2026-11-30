@@ -72,6 +72,8 @@ export class FormStore<T> {
   private handlers = new Map<keyof StoreEvents<T>, Set<Handler<any>>>();
 
   private snapshot: StoreSnapshot<T> | null = null;
+  /** Increases on every change; lets subscribers tell whether to recompute. */
+  version = 0;
 
   constructor(initialValues: T, options: StoreOptions = {}) {
     this.initialValues = initialValues;
@@ -200,6 +202,7 @@ export class FormStore<T> {
   /** Notifies the listeners related to any of `changed`. */
   private notify(changed: Iterable<string>): void {
     this.snapshot = null;
+    this.version++;
     const paths = [...changed];
     const toCall = new Set<Listener>();
     for (const [path, listeners] of this.pathListeners) {
@@ -338,6 +341,29 @@ export class FormStore<T> {
     this.emit('reset', { values });
   }
 
+  /**
+   * Resets the value at `path`, and makes it the new baseline there: to
+   * `value`, or to the baseline value when omitted. Clears errors and touched
+   * state at and below `path`. Resetting `''` is `reset()`.
+   */
+  resetAt(path: string, value?: unknown): void {
+    if (path === '') {
+      this.reset(value as T | undefined);
+      return;
+    }
+    const next = value === undefined ? getIn(this.baseline, path) : value;
+    this.values = setIn(this.values, path, next);
+    this.baseline = setIn(this.baseline, path, next);
+    for (const errorPath of [...this.errors.keys()]) {
+      if (isAtOrBelow(errorPath, path)) this.errors.delete(errorPath);
+    }
+    for (const touchedPath of [...this.touched]) {
+      if (isAtOrBelow(touchedPath, path)) this.touched.delete(touchedPath);
+    }
+    this.notify([path]);
+    this.emit('reset', { values: this.values });
+  }
+
   setError(path: string, message: string | null): void {
     if (message === null) {
       if (!this.errors.delete(path)) return;
@@ -396,6 +422,7 @@ export class FormStore<T> {
     if (before.some((value, index) => value !== after[index])) {
       // Status isn't part of any field: only whole-form listeners care.
       this.snapshot = null;
+      this.version++;
       this.formListeners.forEach((listener) => listener());
     }
   }
