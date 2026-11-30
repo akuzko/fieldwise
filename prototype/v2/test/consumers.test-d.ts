@@ -72,6 +72,9 @@ settings.check((values, { addIssues }) => {
       'config'
     );
   }
+  // zod issues fit as they are.
+  const parsed = configSchema.safeParse(JSON.parse(values.config));
+  if (!parsed.success) addIssues(parsed.error.issues, 'config');
   // Standard Schema issues fit as they are.
   const issues: readonly Issue[] = [];
   addIssues(issues, 'config');

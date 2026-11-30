@@ -4,7 +4,9 @@ fieldwise 1.1 added `useFieldwise`, `isDirty`, `submit`, parsed validation outpu
 
 This post proposes **v2**: a redesign with all of these features planned together from the start, and with **arbitrary nesting** as the headline feature. Nothing is implemented yet. The API below is backed by a type-only prototype (#18) that checks the types compile and stay fast.
 
-Feedback on anything is welcome. The [open questions](#open-questions) at the end are where input would help most.
+Feedback on anything is welcome.
+
+> **Updated after the first round of feedback** (see the comments): the builder methods are now `.schema()` and `.check()`; fields expose `errorsBelow`; errors can sit inside a single value; generic helpers over several forms type-check; and the behaviour that clears errors on edit, orders validators and tracks `isDirty` is spelled out. The open questions are resolved; see [Decisions](#decisions).
 
 ## Why a major version
 
@@ -13,7 +15,7 @@ These are the workarounds 1.1 needed, and what v2 would do instead:
 | In 1.1 | Why | In v2 |
 |---|---|---|
 | Forms must be flat; nested data has to be flattened by hand | Fields are top-level keys | Fields are addressed by path: `'customer.address.city'`, `'items.0.qty'` |
-| Validators mark output and nested issues with `withOutput` / `withIssues` | A validator could only return an errors object | Output comes from the schema; custom validators report errors with `addError(path, message)` |
+| Validators mark output and nested issues with `withOutput` / `withIssues` | A validator could only return an errors object | Output comes from the schema; custom checks report errors with `addError(path, message)` |
 | Nested issues are attached to the errors object through a hidden map, so a copy (`{ ...errors }`) loses them | Errors only exist for top-level fields | Errors are a plain object keyed by path; nested errors are ordinary entries |
 | Form-level errors live under a `FORM_ERROR` symbol | No key for "the whole form" | The `''` path |
 | `once('validated', (values, errors, parsed?) => ...)` | A single result object would have broken existing handlers | `await validate()` returns `{ valid, output }` or `{ valid, errors }` |
@@ -52,10 +54,10 @@ export const order = fieldwise<z.input<typeof orderSchema>>({
   customer: { name: '', email: '' },
   shipping: { street: '', city: '' },
   items: [{ sku: '', qty: '1' }]
-}).validate(orderSchema);
+}).schema(orderSchema);
 ```
 
-`.validate(schema)` checks at compile time that the form values are valid schema input. The schema's output type becomes the type that `submit` receives.
+`.schema(schema)` checks at compile time that the form values are valid schema input. The schema's output type becomes the type that `submit` receives.
 
 ### Fields
 
@@ -64,19 +66,26 @@ function CustomerName() {
   const name = order.useField('customer.name'); // re-renders only for this path
 
   name.value;      // string
-  name.error;      // string | null: the error at exactly this path
-  name.invalid;    // this path or anything below it has an error
-  name.isTouched;  // this path or anything below it was touched
-  name.isDirty;    // differs from the initial / last reset value
+  name.error;       // string | null: the error at exactly this path
+  name.errorsBelow; // errors below this path, by relative path: { '2': 'already taken' }
+  name.invalid;     // there is an error at or below this path
+  name.isTouched;   // this path or anything below it was touched
+  name.isDirty;     // differs from the initial / last reset value
 
   name.setValue('Jane');
   name.setValue((previous) => previous.trim());
 
-  return <TextInput {...name.input()} />; // name, value, onChange, onBlur, error
+  return <TextInput {...name.input()} />; // name, value, onChange, onBlur, error, errorsBelow
 }
 ```
 
 Paths are checked as you type: `useField('customer.nmae')` is a compile error, and so is `setValue(1)` on a string field.
+
+`errorsBelow` is for a single controlled component that renders a whole list or record itself: `<TagsEditor {...tags.input()} />` can mark the rows that are wrong without a component per row.
+
+**Editing clears errors.** `setValue` clears the error at the edited path, every error below it (they described the old value), and every error above it up to the form-level error (`items.2`, `items`, `''`: an array-level "at least one item" error described the old value too). Errors at sibling paths stay until the next validation. Forms validated only on submit rely on this: "Name already taken" from the server goes away as soon as the name is edited.
+
+**`isDirty`** compares with the initial values, or with the values of the last `reset(values)`, e.g. `reset(saved)` after a successful save. The comparison is structural: adding a row and removing it again leaves the form clean, and reordering rows makes it dirty.
 
 ### Arrays
 
@@ -100,7 +109,7 @@ function ItemRow({ index }: { index: number }) {
 }
 ```
 
-`useArray` re-renders when items are added, removed or moved, not when an item's contents change. It also provides `prepend`, `insert`, `remove`, `move`, `swap` and `replace`. Errors, touched and dirty state move with their items.
+`useArray` re-renders when items are added, removed or moved, not when an item's contents change. It also provides `prepend`, `insert`, `remove`, `move`, `swap` and `replace`. Errors, touched and dirty state move with their items. Every array operation counts as an edit of the array path, so it clears errors as described above.
 
 ### Reusable sub-forms
 
@@ -114,15 +123,32 @@ function AddressFields({ form }: { form: FormHooks<Address> }) {
 <AddressFields form={order.scope('billing')} />
 ```
 
+This also works in generic code shared by several forms with common fields:
+
+```tsx
+function useEntityForm<T extends { common: Common }>(initial: T, schema: StandardSchemaV1<T>) {
+  const form = useFieldwise(() => fieldwise(initial).schema(schema), []);
+  const common = form.scope('common'); // accepted where a FormHooks<Common> is expected
+  const onSubmit = form.submit(save);  // submit, reset, isDirty, setErrors(list), setError('') work for any T
+  ...
+}
+```
+
 ### Several fields, or the whole form
 
 ```tsx
-const { fields, setValue } = order.useSlice(['customer.name', 'items.0.sku']);
+const { fields, setValue, i } = order.useSlice(['customer.name', 'items.0.sku']);
 fields['customer.name'].value; // string
 
-const { values, errors, formError, isValid, isDirty, isSubmitting, submit, reset } =
+const { values, errors, formError, isValid, isDirty, isSubmitting, submit, reset, i } =
   order.useForm(); // re-renders on any change
+
+// `i(path)` gives input props without a hook call, e.g. for a field that is only
+// shown for one option of a select:
+{values.kind === 'advanced' && <TextInput {...i('advanced.endpoint')} />}
 ```
+
+On a slice, `i()` accepts only the paths the slice subscribes to.
 
 ### Submitting
 
@@ -174,19 +200,41 @@ setErrors([
 ]);
 ```
 
-`setErrors` replaces all errors, so fields that aren't mentioned are cleared. Errors inside a list or record are ordinary path errors: `useField('tags.2').error` is `'already taken'`, and `useField('tags').invalid` is true, so list and key/value inputs can highlight the entry that's wrong. A literal errors object is checked against the form's paths. An issue list is runtime data and isn't checked.
+- `setErrors` replaces all errors, so fields that aren't mentioned are cleared.
+- Errors inside a list or record are ordinary path errors: `useField('tags.2').error` is `'already taken'`, `useField('tags').errorsBelow` is `{ '2': 'already taken' }`, and `useField('tags').invalid` is true.
+- Issues with no path, or `path: []`, become the form-level error. `''` is also exported as `ROOT`.
+- For a path with several messages, the first one wins.
+- A literal errors object is checked against the form's paths. An issue list is runtime data and isn't checked.
 
-### Custom validators
+**Errors inside a single value.** An issue list can also point *inside* a value that has no sub-paths of its own, such as a string field holding JSON: `{ path: ['config', 'retries'], message: 'must be a whole number' }`. The typed APIs reject such a path, since a string has no fields, but the error is kept: it shows in `useField('config').errorsBelow` as `{ retries: '...' }`, in the `errors` map, and in `invalid`.
+
+### Custom checks
 
 ```ts
-order.validate(async (values, { addError }) => {
-  for (const [index, item] of values.items.entries()) {
-    if (!(await skuExists(item.sku))) addError(`items.${index}.sku`, 'Unknown SKU');
-  }
+order
+  .check((values, { addError }) => {
+    // Added before the schema, so this message wins over the schema's "Too small".
+    if (values.items.length === 0) addError('items', 'Add at least one item');
+  })
+  .schema(orderSchema)
+  .check(async (values, { addError }) => {
+    for (const [index, item] of values.items.entries()) {
+      if (!(await skuExists(item.sku))) addError(`items.${index}.sku`, 'Unknown SKU');
+    }
+  });
+
+// Issues with runtime paths, e.g. from validating a JSON field with its own schema:
+settings.check((values, { addIssues }) => {
+  const result = configSchema.safeParse(JSON.parse(values.config));
+  if (!result.success) addIssues(result.error.issues, 'config'); // paths relative to `config`
 });
 ```
 
-Validators report errors with `addError(path, message)`, which checks the path, instead of returning an errors object. TypeScript doesn't check object literals returned from a callback for unknown keys, so a misspelled path in a returned object would compile. Several `.validate()` calls can be chained. All of them run, and their errors are merged.
+- Checks report errors with `addError(path, message)`, which checks the path, instead of returning an errors object. TypeScript doesn't check object literals returned from a callback for unknown keys, so a misspelled path in a returned object would compile.
+- The schema and all checks run, in the order they were added, even after one finds errors, so every problem shows at once.
+- For a path with several errors, the first one in that order wins.
+- Checks receive the raw form values, never the schema output.
+- The builder methods are `.schema()` and `.check()`, so `validate()` only ever means "run validation now".
 
 ### Plugins and per-component forms
 
@@ -194,17 +242,23 @@ Validators report errors with `addError(path, message)`, which checks the path, 
 const persist = (form: FormInstance<OrderValues>) =>
   form.on('change', () => localStorage.setItem('order', JSON.stringify(form.getValues())));
 
-fieldwise(initial).validate(orderSchema).use(persist);
+fieldwise(initial).schema(orderSchema).use(persist);
 
 // A form owned by a component, re-created when `deps` change:
-const form = useFieldwise(() => fieldwise(toValues(item)).validate(schema), [item.id]);
+const form = useFieldwise(() => fieldwise(toValues(item)).schema(schema), [item.id]);
+
+// Plugins for every form created afterwards, e.g. debug logging:
+fieldwise.defaults({ plugins: [logEvents({ only: ['reset', 'validate', 'validated'] })] });
+
+// Validating while editing is a plugin too:
+fieldwise(initial).schema(orderSchema).use(validateOn('change', { afterSubmit: true }));
 ```
 
-A plugin can return a cleanup function. Debug logging becomes a plugin.
+A plugin can return a cleanup function.
 
 ## TypeScript
 
-- **TypeScript 5.0 or later.**
+- **TypeScript 5.0 or later, React 18 or later.**
 - **Paths stop at 8 segments.** Without a limit, a self-referencing type such as a tree would produce paths forever. `items.0.name` is 3 segments.
 - **Compile time** with the prototype on synthetic forms:
 
@@ -215,41 +269,46 @@ A plugin can return a cleanup function. Debug logging becomes a plugin.
 
 - **`Date`, `Blob`, `Map`, `Set` and functions are single values,** with no sub-paths. `unknown` and `any` fields accept any sub-path.
 - **Keys containing a dot can't be addressed** (e.g. a record key `'a.b'`).
+- **Interfaces work as the values type.** Values are constrained with `object`, not an index signature.
 - **Paths come from the form values type.** If you validate with a schema, type the values as the schema input (`fieldwise<z.input<typeof schema>>(...)`) so that optional fields missing from the initial values still have paths.
 
 ## Migrating from 1.x
 
 | 1.x | 2.0 |
 |---|---|
-| `fieldwise(values).use(zod(schema))` | `fieldwise(values).validate(schema)` |
-| `form.registerValidator((values) => errors)` in a plugin | `.validate((values, { addError }) => ...)` |
-| Error-dependent validators (`(values, syncErrors) => ...`) | See open questions |
+| `fieldwise(values).use(zod(schema))` | `fieldwise(values).schema(schema)` |
+| `form.registerValidator((values) => errors)` in a plugin | `.check((values, { addError }) => ...)` |
+| Error-dependent validators (`(values, syncErrors) => ...`) | Removed: all checks run; the first error per path wins |
 | `useSlice(['name', 'email'])` | `useSlice(['name', 'email'])` (paths) or `useField('name')` |
 | `fields.name.value / error / isTouched / isDirty` | Same, from `useField`, `useSlice` or `useForm().values` |
-| `fields.tags.issues`, `withIssues` | Errors at the nested paths: `errors['tags.2']`, settable from anywhere with `setErrors` |
-| `i('email')` | `useField('email').input()` |
+| `fields.tags.issues`, `withIssues` | `useField('tags').errorsBelow`, or errors at the nested paths (`errors['tags.2']`), settable from anywhere with `setErrors` |
+| `i('email')` | `i('email')` from `useForm()` / `useSlice()`, or `useField('email').input()` |
 | `emit('change', 'name', value)` | `setValue('name', value)` |
 | `emit('changeMany', values)` | `setValue` per path, or `reset(values)` |
 | `emit('touch', 'name')` | `touch('name')` |
 | `emit('reset', values?)` | `reset(values?)` |
 | `emit('validate')` + `once('validated', ...)` | `await validate()` |
 | `emit('errors', errors)` | `setErrors(errors)` |
-| `FORM_ERROR` key, `setFormError` | `''` path: `setError('', message)`, `formError` |
+| `FORM_ERROR` key, `setFormError` | `''` path (`ROOT`): `setError('', message)`, `formError` |
 | `withOutput` | Removed: output comes from the schema |
 | `submit(onValid, onInvalid)` | Unchanged |
 | `useFieldwise(factory, deps)` | Unchanged |
-| `Form.debugMode = true` | `.use(logEvents())` |
+| `Form.debugMode = { only: [...] }` | `fieldwise.defaults({ plugins: [logEvents({ only: [...] })] })` |
+| Editing a field clears its error | Unchanged, extended to nested paths (see Fields) |
 
 1.x stays on a `1.x` branch and gets bug fixes. 2.0 will ship first as `2.0.0-alpha.*` releases under the `next` npm tag.
 
-## Open questions
+## Decisions
 
-1. **Root error key:** `''` (short, matches "the path of the whole value") or a named key like `'$form'` (more readable in server responses)?
-2. **Error-dependent validators:** 1.x lets a validator receive the errors found so far, e.g. to skip an expensive async check. Keep it (e.g. `.validate(fn, { after: 'errors' })`), or leave ordering to a single validator function?
-3. **Validation while editing:** should validating on change or blur, per field, be built-in options (`fieldwise(values, { validateOn: 'blur' })`) or a plugin?
-4. **Input helper on whole-form hooks:** keep `i(path)` on `useForm()` / `useSlice()` results, or only `useField(path).input()`?
-5. **`useSlice`:** still useful next to `useField` and `useForm`?
-6. **Naming:** the builder's `.validate(schema)` adds a validator, while the hooks' `validate()` runs validation. Is that confusing enough to rename one of them (e.g. `.schema(schema)` / `.check(fn)`)?
-7. **Depth limit:** is 8 path segments enough? Should it be configurable?
-8. **Minimum React version:** keep 18, or require 19 (actions, `useOptimistic`)?
-9. **Anything missing** that would stop you from moving a real form to v2?
+The open questions from the first version of this post, as resolved with the feedback below:
+
+1. **Root error key:** `''`, also exported as `ROOT`. It is what an issue's `path: []` maps to, so issue lists need no translation.
+2. **Error-dependent validators:** removed. The schema and all checks run, and the first error per path wins. An opt-in ordering mode can be added later without breaking anything.
+3. **Validation while editing:** a plugin, `validateOn('change' | 'blur', { afterSubmit })`.
+4. **Input helper:** `i(path)` stays on `useForm()` and `useSlice()`.
+5. **`useSlice`:** kept.
+6. **Naming:** the builder methods are `.schema()` and `.check()`; the hooks' `validate()` runs validation.
+7. **Depth limit:** 8 path segments, not configurable for now.
+8. **React:** 18 or later.
+
+Still open: **anything missing** that would stop you from moving a real form to v2?
