@@ -3,10 +3,11 @@ import MultiValidatorExampleComponent from './forms/MultiValidatorExample';
 export default function MultiValidatorExample() {
   return (
     <div className="page">
-      <h1>Multiple Validators</h1>
+      <h1>Validation Pipeline</h1>
       <p>
-        Form with multiple validators applied to fields. You can combine
-        built-in validation with custom validators for complex scenarios.
+        A schema followed by an async check. Validation runs as an ordered
+        pipeline: each check runs after the steps added before it and sees
+        their errors.
       </p>
 
       <MultiValidatorExampleComponent />
@@ -15,8 +16,8 @@ export default function MultiValidatorExample() {
         <h3>Use Cases</h3>
         <ul>
           <li>
-            <strong>Schema + Async:</strong> Combine Zod validation with async
-            checks (e.g., username availability)
+            <strong>Schema + Async:</strong> Combine schema validation with
+            async checks (e.g., username availability)
           </li>
           <li>
             <strong>Business Rules:</strong> Add custom validation logic beyond
@@ -34,14 +35,20 @@ export default function MultiValidatorExample() {
 
         <h3>How It Works</h3>
         <p>
-          Multiple validators are chained together and run sequentially. Each
-          validator can:
+          Schemas (<code>.schema()</code>) and checks (<code>.check()</code>) run
+          one after another, in the order they were added. A check can:
         </p>
         <ul>
-          <li>Read current form values</li>
-          <li>Return validation errors or null</li>
-          <li>Be synchronous or asynchronous</li>
-          <li>Access errors from previous validators</li>
+          <li>Read the current form values</li>
+          <li>
+            Report errors with <code>addError</code>
+          </li>
+          <li>Be synchronous or asynchronous, and cancel requests with <code>signal</code></li>
+          <li>
+            See the errors reported before it (<code>errors</code>). A field check
+            (<code>.check('username', fn)</code>) is skipped when its field
+            already has an error.
+          </li>
         </ul>
       </section>
     </div>

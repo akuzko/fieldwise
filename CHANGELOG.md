@@ -5,6 +5,40 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.0-alpha.0] - Unreleased
+
+fieldwise 2 is a redesign around nested forms, designed up front with the features 1.1 had to add without breaking changes. The API was discussed in [#19](https://github.com/akuzko/fieldwise/discussions/19); see "Migrating from 1.x" in the README. 1.x continues on the `1.x` branch.
+
+### Added
+
+- **Nested forms** - Values at any depth are addressed by typed dotted paths (`'customer.address.city'`, `` `items.${i}.qty` ``). Paths and the values written to them are checked at compile time.
+- **Hooks** - `useField(path)`, `useArray(path)`, `useSlice(paths)`, `useForm()` and `scope(path)`, each subscribing only to what it reads. `useField` returns the field state (`value`, `error`, `errorsBelow`, `invalid`, `isTouched`, `isDirty`), `setValue`, `touch` and `input()`.
+- **Arrays with stable keys** - `useArray` provides item keys that survive reordering, and `append`, `prepend`, `insert`, `remove`, `move`, `swap` and `replace`. Errors and touched state move with their items.
+- **Reusable sub-forms** - `scope(path)` returns the same hooks with relative paths, so a component typed for `FormHooks<Address>` works on any nested address.
+- **Standard Schema validation** - `.schema(schema)` accepts any [Standard Schema](https://standardschema.dev) (zod 3.24+ and 4, Valibot, ArkType, ...). Form values are checked against the schema input; the schema output types `submit`.
+- **Ordered validation pipeline** - `.check(fn)` and `.check(path, fn)` run after the steps added before them and see their errors, so an async check can run only when the schema accepted the value. The first error per path wins; a new run aborts the previous one (`signal`).
+- **Path-keyed errors** - Errors are a plain object keyed by path, with `''` (`ROOT`) for form-level errors. `setErrors` accepts that object or a list of issues with array paths, e.g. from a server ([#17](https://github.com/akuzko/fieldwise/issues/17)). Issue lists can point inside single values (e.g. a JSON string), exposed through `errorsBelow`.
+- **`validate(path)`** - Validates one path and its related paths, leaving sibling fields alone.
+- **`submitCount`**, **`isSubmitting`** and **`isValid`** in the form state.
+- **Plugins** - Receive the form commands, `getState()` and `on(event)`, and may return a cleanup. `fieldwise.defaults({ plugins })` applies plugins to every form; built in: `logEvents({ only })` and `validateOn('change' | 'blur', { afterSubmit })`.
+- **Native ES module** - The package can be imported from plain Node, without a bundler.
+
+### Changed
+
+- **Validation is configured with `.schema()` and `.check()`** instead of plugins that register validators. `zod(schema)` is replaced by `.schema(schema)`.
+- **Commands replace events** - `setValue`, `touch`, `reset`, `setError`, `setErrors`, `validate` and `submit` replace `emit('change' | 'changeMany' | 'touch' | 'reset' | 'validate' | 'errors')` and `once('validated')`.
+- **Editing clears errors at, below and above the edited path**, up to the form-level error. In 1.x only the edited field's error and the form-level error were cleared.
+- **`useFieldwise`** also returns the form's hooks (`useField`, `useArray`, `scope`, ...) for child components.
+
+### Removed
+
+- `Form` class, `FormBuilder.use(zod(...))`, the `zod` plugin and the `zod` peer dependency.
+- `emit`, `once` and the event names of 1.x.
+- `withOutput`, `withIssues`, `FORM_ERROR`, `Field.issues` (replaced by path errors and `errorsBelow`).
+- Error-dependent validators (replaced by the ordered pipeline).
+- `Form.debugMode` (replaced by `logEvents()` and `fieldwise.defaults`).
+- `getValues(fields)` helper.
+
 ## [1.1.0] - 2026-11-29
 
 This release focuses on edit forms for many records: one form definition used for many items, each loaded from an API, validated with a Zod schema that transforms values, and saved only when changed. All additions are backwards compatible at runtime; see "Changed" for stricter or adjusted types.

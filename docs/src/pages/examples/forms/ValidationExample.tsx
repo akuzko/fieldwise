@@ -1,4 +1,4 @@
-import { fieldwise, zod } from 'fieldwise';
+import { fieldwise } from 'fieldwise';
 import { z } from 'zod';
 import { Input } from '~/components/Input';
 import { CodeBlock } from '~/components/CodeBlock';
@@ -15,55 +15,31 @@ const schema = z
     path: ['confirmPassword']
   });
 
-const { useForm } = fieldwise({
+const signup = fieldwise({
   username: '',
   email: '',
   password: '',
   confirmPassword: ''
-})
-  .use(zod(schema))
-  .hooks();
+}).schema(schema);
 
 export default function ValidationExample() {
-  const { fields, i, emit, once, isValidating } = useForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    emit.later('validate');
-    once('validated', (values, errors) => {
-      if (errors) return emit('errors', errors);
-
-      alert(`Form valid! Username: ${values.username}`);
-    });
-  };
+  const { i, submit, isSubmitting } = signup.useForm();
 
   return (
     <div className="example">
-      <form onSubmit={handleSubmit}>
+      <form
+        onSubmit={submit((output) => {
+          alert(`Form valid! Username: ${output.username}`);
+        })}
+      >
         <div className="form-group">
           <label htmlFor="validation-username">Username</label>
-          <Input
-            {...i('username')}
-            id="validation-username"
-            placeholder="Username"
-          />
-          {fields.username.error && (
-            <span className="error">{fields.username.error}</span>
-          )}
+          <Input {...i('username')} id="validation-username" placeholder="Username" />
         </div>
 
         <div className="form-group">
           <label htmlFor="validation-email">Email</label>
-          <Input
-            {...i('email')}
-            id="validation-email"
-            type="email"
-            placeholder="Email"
-          />
-          {fields.email.error && (
-            <span className="error">{fields.email.error}</span>
-          )}
+          <Input {...i('email')} id="validation-email" type="email" placeholder="Email" />
         </div>
 
         <div className="form-group">
@@ -74,9 +50,6 @@ export default function ValidationExample() {
             type="password"
             placeholder="Password"
           />
-          {fields.password.error && (
-            <span className="error">{fields.password.error}</span>
-          )}
         </div>
 
         <div className="form-group">
@@ -87,71 +60,48 @@ export default function ValidationExample() {
             type="password"
             placeholder="Confirm Password"
           />
-          {fields.confirmPassword.error && (
-            <span className="error">{fields.confirmPassword.error}</span>
-          )}
         </div>
 
-        <button type="submit" disabled={isValidating}>
-          {isValidating ? 'Validating...' : 'Submit'}
+        <button type="submit" disabled={isSubmitting}>
+          {isSubmitting ? 'Validating...' : 'Submit'}
         </button>
       </form>
 
       <CodeBlock
-        title="Zod Schema Validation"
-        code={`import { fieldwise, zod } from 'fieldwise';
-import { z } from 'zod';
+        title="Schema Validation"
+        code={`import { fieldwise } from 'fieldwise';
+import { z } from 'zod'; // or any Standard Schema library
 
-// Define validation schema
 const schema = z.object({
-  username: z.string()
-    .min(3, 'Username must be at least 3 characters')
-    .max(20, 'Username must be less than 20 characters'),
+  username: z.string().min(3, 'Username must be at least 3 characters'),
   email: z.email('Invalid email address'),
-  age: z.coerce.number()
-    .min(18, 'Must be at least 18 years old')
-    .max(120, 'Must be less than 120 years old')
+  password: z.string().min(8, 'Password must be at least 8 characters'),
+  confirmPassword: z.string()
 }).refine(
   (data) => data.password === data.confirmPassword,
-  { error: 'Passwords must match', path: ['confirmPassword'] }
+  { message: 'Passwords must match', path: ['confirmPassword'] }
 );
 
-// Create form with validation plugin
-const { useForm } = fieldwise({
+const signup = fieldwise({
   username: '',
   email: '',
   password: '',
   confirmPassword: ''
-})
-  .use(zod(schema))
-  .hooks();
+}).schema(schema);
 
 function ValidationExample() {
-  const { i, emit, once } = useForm();
+  const { i, submit, isSubmitting } = signup.useForm();
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    // Defer validation to ensure handler is registered
-    emit.later('validate');
-    // Listen for validation result
-    once('validated', (values, errors) => {
-      // Set errors on form fields if any
-      if (errors) return emit('errors', errors);
-
-      // Validation passed, submit form
-      console.log('Submitting:', values);
-    });
-  };
-
+  // submit() validates first. On success it calls the callback with the
+  // schema output; on failure it shows the errors on the fields.
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit((output) => console.log('Submitting:', output))}>
       <Input {...i('username')} placeholder="Username" />
       <Input {...i('email')} placeholder="Email" />
       <Input {...i('password')} type="password" placeholder="Password" />
       <Input {...i('confirmPassword')} type="password" placeholder="Confirm Password" />
 
-      <button type="submit">Submit</button>
+      <button type="submit" disabled={isSubmitting}>Submit</button>
     </form>
   );
 }`}

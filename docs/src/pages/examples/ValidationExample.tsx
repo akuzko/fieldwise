@@ -5,8 +5,9 @@ export default function ValidationExample() {
     <div className="page">
       <h1>Form Validation</h1>
       <p>
-        Form with Zod schema validation and error display. Fieldwise integrates
-        seamlessly with Zod for type-safe validation.
+        Form with schema validation and error display. Any{' '}
+        <a href="https://standardschema.dev">Standard Schema</a> library works;
+        this example uses zod.
       </p>
 
       <ValidationExampleComponent />
@@ -14,18 +15,17 @@ export default function ValidationExample() {
       <section className="example-notes">
         <h3>Validation Flow</h3>
         <ol>
+          <li>Define a schema describing your form's values and rules</li>
           <li>
-            Define a Zod schema describing your form's structure and validation
-            rules
+            Add it with <code>.schema(schema)</code>
           </li>
           <li>
-            Apply the <code>validateZodSchema()</code> plugin to your form
+            Wrap your submit callback with <code>submit()</code>: it validates
+            first, shows errors on the fields, and calls the callback with the
+            schema output only when the form is valid
           </li>
           <li>
-            Trigger validation with <code>emit('validate')</code>
-          </li>
-          <li>
-            Handle results in the <code>validated</code> event listener
+            Or run validation yourself with <code>await validate()</code>
           </li>
         </ol>
 
@@ -36,7 +36,7 @@ export default function ValidationExample() {
             type-checked
           </li>
           <li>
-            <strong>Rich Validation:</strong> Leverage Zod's extensive
+            <strong>Rich Validation:</strong> Use your schema library's full
             validation capabilities
           </li>
           <li>

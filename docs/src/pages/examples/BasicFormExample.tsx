@@ -8,7 +8,7 @@ export default function BasicFormExample() {
         Simple form with field binding using the <code>i()</code> helper. The{' '}
         <code>i()</code> function generates all necessary props for controlled
         inputs including <code>name</code>, <code>value</code>,{' '}
-        <code>onChange</code>, and <code>error</code>.
+        <code>onChange</code>, <code>onBlur</code> and <code>error</code>.
       </p>
 
       <BasicExample />

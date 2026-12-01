@@ -28,7 +28,14 @@ export default function InputComponent() {
             <code>onChange</code> - Expects the new value directly, not an event
           </li>
           <li>
+            <code>onBlur</code> - Marks the field touched
+          </li>
+          <li>
             <code>error</code> - Validation error message (string | null)
+          </li>
+          <li>
+            <code>errorsBelow</code> - Errors inside the value, for list or
+            key/value editors
           </li>
         </ul>
         <p>
@@ -52,6 +59,7 @@ interface InputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChan
   value: string | number;
   onChange: (value: string) => void;
   error?: string | null;
+  errorsBelow?: Record<string, string>;
 }
 
 export function Input({
@@ -59,6 +67,7 @@ export function Input({
   value,
   onChange,
   error,
+  errorsBelow, // not used by a plain text input
   ...rest
 }: InputProps) {
   return (
@@ -92,19 +101,13 @@ export function Input({
           code={`import { fieldwise } from 'fieldwise';
 import { Input } from './Input';
 
-const { useForm } = fieldwise({
-  email: '',
-  password: ''
-}).hooks();
+const login = fieldwise({ email: '', password: '' });
 
 function LoginForm() {
-  const { i, emit } = useForm();
+  const { i, submit } = login.useForm();
 
   return (
-    <form onSubmit={(e) => {
-      e.preventDefault();
-      emit('validate');
-    }}>
+    <form onSubmit={submit((output) => console.log(output))}>
       {/* Spread i() props directly */}
       <Input {...i('email')} type="email" placeholder="Email" />
       <Input {...i('password')} type="password" placeholder="Password" />
@@ -123,18 +126,17 @@ function LoginForm() {
         <CodeBlock
           title="Without Wrapper Component"
           code={`function DirectForm() {
-  const { fields, emit } = useForm();
+  const email = login.useField('email');
 
   return (
     <div>
       <input
         name="email"
-        value={fields.email.value}
-        onChange={(e) => emit('change', 'email', e.target.value)}
+        value={email.value}
+        onChange={(e) => email.setValue(e.target.value)}
+        onBlur={email.touch}
       />
-      {fields.email.error && (
-        <span className="error">{fields.email.error}</span>
-      )}
+      {email.error && <span className="error">{email.error}</span>}
     </div>
   );
 }`}

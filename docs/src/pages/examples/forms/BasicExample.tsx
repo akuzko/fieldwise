@@ -2,25 +2,18 @@ import { fieldwise } from 'fieldwise';
 import { Input } from '~/components/Input';
 import { CodeBlock } from '~/components/CodeBlock';
 
-const { useForm } = fieldwise({ name: '', email: '' }).hooks();
+const contact = fieldwise({ name: '', email: '' });
 
 export default function BasicExample() {
-  const { fields, i, emit } = useForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    alert(
-      `Submitted:\nName: ${fields.name.value}\nEmail: ${fields.email.value}`
-    );
-  };
-
-  const handleReset = () => {
-    emit('reset');
-  };
+  const { values, i, reset, submit } = contact.useForm();
 
   return (
     <div className="example">
-      <form onSubmit={handleSubmit}>
+      <form
+        onSubmit={submit((output) => {
+          alert(`Submitted:\nName: ${output.name}\nEmail: ${output.email}`);
+        })}
+      >
         <div className="form-group">
           <label htmlFor="basic-name">Name</label>
           <Input {...i('name')} id="basic-name" placeholder="Enter your name" />
@@ -28,16 +21,12 @@ export default function BasicExample() {
 
         <div className="form-group">
           <label htmlFor="basic-email">Email</label>
-          <Input
-            {...i('email')}
-            id="basic-email"
-            placeholder="Enter your email"
-          />
+          <Input {...i('email')} id="basic-email" placeholder="Enter your email" />
         </div>
 
         <div className="button-group">
           <button type="submit">Submit</button>
-          <button type="button" onClick={handleReset}>
+          <button type="button" onClick={() => reset()}>
             Reset
           </button>
         </div>
@@ -45,38 +34,26 @@ export default function BasicExample() {
 
       <div className="preview">
         <h4>Current Values:</h4>
-        <pre>
-          {JSON.stringify(
-            { name: fields.name.value, email: fields.email.value },
-            null,
-            2
-          )}
-        </pre>
+        <pre>{JSON.stringify(values, null, 2)}</pre>
       </div>
 
       <CodeBlock
         title="Form Setup & Usage"
-        code={`// Create form with fieldwise builder
-const { useForm } = fieldwise({
-  name: '',
-  email: ''
-}).hooks();
+        code={`import { fieldwise } from 'fieldwise';
+
+// Define the form once, at module level
+const contact = fieldwise({ name: '', email: '' });
 
 function BasicExample() {
-  // Get fields, input helper, and emit function
-  const { fields, i, emit } = useForm();
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    alert(\`Submitted: \${fields.name.value}, \${fields.email.value}\`);
-  };
+  // Whole-form state, the input helper and commands
+  const { i, reset, submit } = contact.useForm();
 
   return (
-    <form onSubmit={handleSubmit}>
+    <form onSubmit={submit((output) => alert(\`Submitted: \${output.name}\`))}>
       <Input {...i('name')} placeholder="Enter your name" />
       <Input {...i('email')} placeholder="Enter your email" />
       <button type="submit">Submit</button>
-      <button type="button" onClick={() => emit('reset')}>Reset</button>
+      <button type="button" onClick={() => reset()}>Reset</button>
     </form>
   );
 }`}

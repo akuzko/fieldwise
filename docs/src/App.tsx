@@ -8,6 +8,7 @@ import SliceExample from './pages/examples/SliceExample';
 import ValidationExample from './pages/examples/ValidationExample';
 import MultiValidatorExample from './pages/examples/MultiValidatorExample';
 import InputComponent from './pages/examples/InputComponent';
+import NestedExample from './pages/examples/NestedExample';
 import './App.css';
 
 function Sidebar({
@@ -82,7 +83,12 @@ function Sidebar({
                     to="/examples/multiple-validators"
                     onClick={handleLinkClick}
                   >
-                    Multiple Validators
+                    Validation Pipeline
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/examples/nested" onClick={handleLinkClick}>
+                    Nested Forms & Arrays
                   </Link>
                 </li>
               </ul>
@@ -146,6 +152,7 @@ function App() {
               path="/examples/multiple-validators"
               element={<MultiValidatorExample />}
             />
+            <Route path="/examples/nested" element={<NestedExample />} />
           </Routes>
         </main>
       </div>

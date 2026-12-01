@@ -3,11 +3,15 @@ export default function Home() {
     <div className="page">
       <h1>Fieldwise</h1>
       <p className="lead">
-        Type-safe, reactive form management for React with fine-grained field
-        subscriptions.
+        Type-safe, reactive form management for React, with nested paths and
+        fine-grained field subscriptions.
       </p>
 
       <div className="features">
+        <div className="feature">
+          <h3>🌳 Nested forms</h3>
+          <p>Objects and arrays at any depth, addressed by typed paths</p>
+        </div>
         <div className="feature">
           <h3>✨ Fine-grained reactivity</h3>
           <p>Subscribe to specific fields, not entire form state</p>
@@ -18,25 +22,25 @@ export default function Home() {
         </div>
         <div className="feature">
           <h3>🪶 Lightweight</h3>
-          <p>Event-driven architecture with no state in React components</p>
+          <p>No dependencies besides React; form state lives outside components</p>
         </div>
         <div className="feature">
-          <h3>🔌 Plugin system</h3>
-          <p>Extensible with custom validation and behavior</p>
+          <h3>🔌 Validation pipeline</h3>
+          <p>Schemas and async checks that run in order and see earlier errors</p>
         </div>
         <div className="feature">
           <h3>⚡ Performance</h3>
           <p>Fine-grained subscriptions prevent unnecessary re-renders</p>
         </div>
         <div className="feature">
-          <h3>🛡️ Zod validation</h3>
-          <p>Built-in Zod schema validation</p>
+          <h3>🛡️ Any schema library</h3>
+          <p>zod, Valibot, ArkType and more through Standard Schema</p>
         </div>
       </div>
 
       <div className="cta">
         <pre>
-          <code>npm install fieldwise zod</code>
+          <code>npm install fieldwise</code>
         </pre>
       </div>
     </div>
